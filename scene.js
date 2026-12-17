@@ -33,10 +33,12 @@ function backdrop(sun,now){
 }
 let yaw=.15,pitch=.12,dist=9,focus=2.35,drawGifts=()=>{};
 let snowStarted=null;
-const snowPeakTime=15000;
+const branchTipTransparency=.16; // 0 = fully opaque, 1 = transparent at the outermost tips.
+const branchTipFadeStart=.80;
+const snowPeakTime=20000;
 const snowRefillTime=14500;
 const snowReleaseSlots=8;
-const snowStages=[[0,0],[2500,.064],[5000,.125],[7500,.25],[10000,.50],[snowPeakTime,1]];
+const snowStages=[[0,0],[5000,.064],[7000,.125],[8500,.25],[10000,.50],[snowPeakTime,1]];
 const spiralRise=3.93,spiralTurns=6.8;
 const maxBranchSnow=spiralRise/spiralTurns/3;
 const snowBlanketDepth=maxBranchSnow*.38;
@@ -110,10 +112,18 @@ function setup(){
  function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
  shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;varying mediump vec2 boardUV;
  uniform mediump vec3 snowState;uniform vec4 snowRelease;uniform vec4 snowScars[8];
- varying mediump float snowAlpha;
+ varying mediump float snowAlpha,foliageOpacity;
+ uniform vec2 branchTipFade;
  void main(){
  boardUV=col.xy;world=pos;vec3 p=pos;
+ foliageOpacity=1.;
+ if(glow<0. && glow>-1. && col.g>col.r && col.g>col.b){
+   float crownRadius=max(.18,1.91-.37*pos.y);
+   float outerNeedles=smoothstep(branchTipFade.x,1.16,length(pos.xz)/crownRadius);
+   foliageOpacity=1.-branchTipFade.y*outerNeedles;
+ }
  float shed=0.;
+ float surfaceWhitening=smoothstep(0.,.35,snowState.y);
  if(snowState.x!=2. && snowState.y>0.){
    float radius=length(pos.xz);
    float tip=smoothstep(.69,1.07,radius/max(.22,1.87-.36*pos.y));
@@ -131,7 +141,7 @@ function setup(){
      }
      shed*=max(0.,col.z);
      float coverage=snowState.y*smoothstep(col.y,min(1.,col.y+.26),snowState.y);
-     if(col.z<0.)coverage=smoothstep(.31,1.,snowState.y);
+     if(col.z<0.)coverage=smoothstep(.15,1.,snowState.y);
      if(col.z==0.)coverage=snowState.y;
      p.y-=norm.x*(1.-coverage*(1.-.47*shed));
    }
@@ -153,7 +163,7 @@ function setup(){
  }
  if(snowState.x==1.){
    float opacity=smoothstep(col.y,min(1.,col.y+.30),snowState.y);
-   if(col.z<0.)opacity=smoothstep(0.,.65,snowState.y);
+   if(col.z<0.)opacity=surfaceWhitening;
    if(col.z==0.)opacity=smoothstep(0.,.12,snowState.y);
    snowAlpha=col.x*opacity*(1.-.23*shed);
    c=vec3(.75,.82,.88)*(.55+view.z*.42);
@@ -171,7 +181,11 @@ function setup(){
    return;
  }
  float diffuse=max(0.,dot(norm,normalize(light)));c=col*(.40+view.z*.32+diffuse*(.43+view.z*.33));
- if(glow<0.){
+ if(glow==-2.){
+   vec3 snowWhite=vec3(.78,.84,.91)*(.46+view.z*.40+diffuse*.14);
+   c=mix(c,snowWhite,surfaceWhitening);
+ }
+ else if(glow<0.){
    if(col.g>col.r&&col.g>col.b){
      vec3 lit=c*(1.-.13*inner)+col*vec3(.47,.39,.34)*(-glow)*inner;
      float neutral=dot(lit,vec3(.24,.61,.15));
@@ -188,7 +202,7 @@ function setup(){
  uniform mediump float haloScale;uniform bool terrain,board;
  varying mediump vec2 boardUV;uniform sampler2D boardTexture;
  uniform vec2 boardLighting;uniform vec3 boardGlowOrigin;
- uniform mediump vec3 snowState;varying mediump float snowAlpha;
+ uniform mediump vec3 snowState;varying mediump float snowAlpha,foliageOpacity;
  void main(){
  if(snowState.x>0.){
    float alpha=snowAlpha;
@@ -220,8 +234,8 @@ function setup(){
    gl_FragColor=vec4(c*falloff*falloff*falloff*.42,0.);
    return;
  }
- float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,1.);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
- const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]'].map(loc);
+ float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,foliageOpacity);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+ const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]','branchTipFade'].map(loc);
  const boardImage=document.createElement('canvas');
  boardImage.width=768;
  boardImage.height=368;
@@ -306,8 +320,8 @@ function setup(){
  for(const [i,name] of ['pos','col','norm','glow'].entries()){let a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,i===3?1:3,gl.FLOAT,false,40,i*12)}
  function tri(a,b,c,color,g=0){let v=b.map((n,i)=>n-a[i]),w=c.map((n,i)=>n-a[i]),normal=[v[1]*w[2]-v[2]*w[1],v[2]*w[0]-v[0]*w[2],v[0]*w[1]-v[1]*w[0]],l=Math.hypot(...normal)||1;normal=normal.map(x=>x/l);for(let p of [a,b,c])vertices.push(...p,...color,...normal,g)}
  function ring(y,r,n,x=0,z=0){return Array.from({length:n},(_,i)=>[x+r*Math.cos(i*TAU/n),y,z+r*Math.sin(i*TAU/n)])}
- function join(a,b,col){a.forEach((p,i)=>{let j=(i+1)%a.length;tri(p,b[i],b[j],col);tri(p,b[j],a[j],col)})}
- function ball(x,y,z,r,col,g){let rings=Array.from({length:7},(_,i)=>ring(y-r*Math.cos(i*Math.PI/6),r*Math.sin(i*Math.PI/6),9,x,z));for(let i=1;i<7;i++){if(!g)join(rings[i-1],rings[i],col);else rings[i].forEach((p,j)=>{let k=(j+1)%9;tri(rings[i-1][j],p,rings[i][k],col,g);tri(rings[i-1][j],rings[i][k],rings[i-1][k],col,g)})}}
+ function join(a,b,col,tag=0){a.forEach((p,i)=>{let j=(i+1)%a.length;tri(p,b[i],b[j],col,tag);tri(p,b[j],a[j],col,tag)})}
+ function ball(x,y,z,r,col,g){let rings=Array.from({length:7},(_,i)=>ring(y-r*Math.cos(i*Math.PI/6),r*Math.sin(i*Math.PI/6),9,x,z));for(let i=1;i<7;i++){if(!g)join(rings[i-1],rings[i],col,i>=5?-2:0);else rings[i].forEach((p,j)=>{let k=(j+1)%9;tri(rings[i-1][j],p,rings[i][k],col,g);tri(rings[i-1][j],rings[i][k],rings[i-1][k],col,g)})}}
  const brickStart=1.86,brickEnd=3.12,brickHeight=.035;
  const soilBands=[[0,-.18],[.55,-.175],[1.18,-.16],[1.48,-.13],[1.68,-.09],[brickStart,-.005]];
  function terrainHeight(radius){
@@ -442,30 +456,80 @@ function setup(){
      },snowBlanketDepth*.69,.25,1);
    }
  }
+ function snowLinkRoll(layer,index){
+   const hash=Math.sin((layer+1)*127.1+(index+1)*311.7)*43758.5453;
+   return hash-Math.floor(hash);
+ }
+ function selectTierSnowLinks(tier,layer){
+   const count=tier.length;
+   const isolated=new Set(tier.map((_,index)=>index));
+   const mustStaySeparate=Math.ceil(count*.30);
+   const linked=new Set();
+   const candidates=tier.map((_,index)=>({index,roll:snowLinkRoll(layer,index)}))
+     .filter(candidate=>candidate.roll<.70).sort((a,b)=>a.roll-b.roll);
+   for(const {index} of candidates){
+     const neighbor=(index+1)%count;
+     const newlyJoined=Number(isolated.has(index))+Number(isolated.has(neighbor));
+     if(isolated.size-newlyJoined<mustStaySeparate)continue;
+     // Keep a run to at most three branches so the ring never reads as a wreath.
+     if((linked.has((index+count-1)%count)&&linked.has((index+1)%count))||
+       linked.has((index+count-1)%count)&&linked.has((index+count-2)%count)||
+       linked.has((index+1)%count)&&linked.has((index+2)%count))continue;
+     const a=tier[index].right,b=tier[neighbor].left;
+     if(Math.hypot(a[0]-b[0],a[2]-b[2])>.34||Math.abs(a[1]-b[1])>.10)continue;
+     linked.add(index);
+     isolated.delete(index);
+     isolated.delete(neighbor);
+   }
+   return linked;
+ }
+ function layTierSnowLinks(tier,layer){
+   for(const index of selectTierSnowLinks(tier,layer)){
+     const a=tier[index].right,b=tier[(index+1)%tier.length].left;
+     const dx=b[0]-a[0],dz=b[2]-a[2],distance=Math.hypot(dx,dz);
+     if(distance<.008)continue;
+     solidSnowCap(branchSnow,(u,v)=>{
+       const t=(u+1)*.5;
+       const width=v*.072*(1-.27*Math.sin(t*Math.PI));
+       return [a[0]+dx*t-dz/distance*width,a[1]+(b[1]-a[1])*t,
+         a[2]+dz*t+dx/distance*width];
+     },snowBlanketDepth*.91,.18,1);
+   }
+ }
  function bakeExposedSnow(){
    const anchors=[];
-   for(const [index,branch] of crownBranches.entries()){
-     const {layer,L,pt}=branch;
-     if(layer>=19)continue;
-     // Each cap stays inside its own branch's strip of needles.
-     const inner=.67+.075*((index*11)%9)/8;
-     const outer=1.085+.045*((index*7)%11)/10;
-     const width=.010+.083*L;
-     const threshold=.035+.14*((index*13)%17)/16;
-     const depth=snowBlanketDepth*(.98+.27*((index*5)%11)/10);
-     solidSnowCap(branchSnow,(u,v)=>{
-       const t=inner+(u+1)*.5*(outer-inner);
-       // Follow the alternating side shoots, narrowing toward the branch tip.
-       const side=v<0?-1:1;
-       const shootPosition=(t-.045*side)*11;
-       const shootLobe=.5+.5*Math.cos(shootPosition*TAU);
-       const taper=1.12-.47*t;
-       const across=width*v*taper*(.66+.34*shootLobe);
-       return pt(t*L,across,.051+.038*smoothOutward(u));
-     },depth,threshold,1);
-     anchors.push({point:pt((inner*.65+outer*.35)*L,0,.065),layer,length:L});
-     snowTips.push({point:pt((outer-.045)*L,0,.09+depth*.86),layer,
-       capture:.88+.12*((index*19+layer*7)%17)/16,lastShed:-Infinity});
+   for(let layer=0;layer<19;layer++){
+     const branches=crownBranches.filter(branch=>branch.layer===layer);
+     const tier=[];
+     for(const [index,branch] of branches.entries()){
+       const {L,pt,angle}=branch;
+       const previous=branches[(index+branches.length-1)%branches.length];
+       const next=branches[(index+1)%branches.length];
+       const gap=Math.min((angle-previous.angle+TAU)%TAU,(next.angle-angle+TAU)%TAU);
+       const inner=.68+.06*((index*11+layer)%9)/8;
+       const outer=1.045+.05*((index*7+layer)%11)/10;
+       const limit=Math.tan(gap*.39)*L;
+       const threshold=.035+.14*((index*13+layer)%17)/16;
+       const depth=snowBlanketDepth*(.98+.27*((index*5+layer)%11)/10);
+       const halfWidth=(t,side)=>{
+         // Two staggered banks of lateral shoots taper toward the tip.
+         const phase=(t-.028*side)*11;
+         const leafFan=.64+.36*Math.cos(phase*Math.PI)**2;
+         const spread=(.11+.17*(1-t))*L+.022;
+         return Math.min(spread*leafFan,t*limit);
+       };
+       const surface=(t,side)=>pt(t*L,side*halfWidth(t,Math.sign(side)),.051+.036*t);
+       solidSnowCap(branchSnow,(u,v)=>{
+         const t=inner+(u+1)*.5*(outer-inner);
+         return surface(t,v);
+       },depth,threshold,1);
+       const linkT=inner+(outer-inner)*.48;
+       tier.push({left:surface(linkT,-.69),right:surface(linkT,.69)});
+       anchors.push({point:pt((inner*.65+outer*.35)*L,0,.065),layer,length:L});
+       snowTips.push({point:pt((outer-.045)*L,0,.09+depth*.86),layer,
+         capture:.88+.12*((index*19+layer*7)%17)/16,lastShed:-Infinity});
+     }
+     layTierSnowLinks(tier,layer);
    }
    bridgeInnerSnow(anchors);
  }
@@ -535,7 +599,7 @@ function setup(){
    const bend=Math.max(0,(r/L-.58)/.42);
    return [cs*r-sn*s,y+h-droop*bend*bend,sn*r+cs*s];
  };
- crownBranches.push({layer,L,pt});
+ crownBranches.push({layer,L,angle,pt});
  for(let segment=0;segment<6;segment++){
    const from=segment*L/6,to=(segment+1)*L/6;
    const a=pt(from,-.035*(1-segment/6),0),b=pt(from,.035*(1-segment/6),.02);
@@ -706,7 +770,11 @@ function setup(){
  gl.uniform1i(u[6],1);
  gl.drawArrays(gl.TRIANGLES,0,terrainVertexCount);
  gl.uniform1i(u[6],0);
+ gl.uniform2f(u[14],branchTipFadeStart,branchTipTransparency);
+ gl.enable(gl.BLEND);
+ gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
  gl.drawArrays(gl.TRIANGLES,terrainVertexCount,surfaceCount-terrainVertexCount);
+ gl.disable(gl.BLEND);
  updateBoard();
  gl.uniform2f(u[9],daylight,clamp(lightLevel,0,1)*(1-daylight*.7));
  gl.uniform3f(u[10],boardX-.46,boardBottom+.915,boardZ-.92);
