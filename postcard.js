@@ -103,7 +103,7 @@ async function archivePostcard(){
 }
 
 async function fetchPostcard(){
- if(ipLocation?.country==='CN'){
+ if(useLocalPhotoLibrary){
    return archivePostcard();
  }
  const pool=cities.filter(isOtherCity);

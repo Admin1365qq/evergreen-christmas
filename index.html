@@ -2,13 +2,15 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>冬夜常青 · 3D 圣诞树</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#152b37;color:#fff6dd;font:15px "Microsoft YaHei",sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%}#tree{touch-action:none;cursor:grab}header,main,footer{position:fixed;left:5vw;right:5vw;pointer-events:none}header{top:5vh;display:flex;align-items:center;justify-content:space-between}b{font:600 17px Georgia,serif;letter-spacing:.16em}b i{color:#f2c77b;font-style:normal}select,button{pointer-events:auto;color:#fff3d4;background:#182f35e8;border:1px solid #bca98177;border-radius:22px;padding:9px 14px;cursor:pointer;font:inherit}main{top:27%;right:auto;text-shadow:0 2px 18px #142d36}h1{font:normal clamp(40px,5.2vw,80px) "Songti SC",SimSun,serif;letter-spacing:.09em;margin:0}p{letter-spacing:.08em;font-size:13px}#info{display:inline-block;background:#132b34b0;padding:8px 14px;border-radius:3px}footer{bottom:4vh;display:flex;align-items:center;justify-content:space-between;gap:10px}small,a{color:#fff5da;text-shadow:0 1px 5px #000}footer .footer-actions{display:flex;gap:6px}button:hover,select:hover{background:#34504c}button:focus-visible,select:focus-visible{outline:2px solid gold}@media(max-width:700px){main{top:14%}h1{font-size:38px}footer{flex-wrap:wrap}footer .footer-actions{width:100%}header{top:3vh}b{font-size:14px}}a{pointer-events:auto}
-#skyClock{position:fixed;top:0;left:50%;width:max-content;transform:translateX(-50%);pointer-events:none;user-select:none;white-space:nowrap;font:700 min(36vw,54svh)/.91 Arial,"Microsoft YaHei",SimHei,sans-serif;letter-spacing:-.075em;font-variant-numeric:tabular-nums;color:#ffffff45;background:linear-gradient(to bottom,#ffffff9e 0%,#ffffff58 48%,#ffffff12 92%,transparent 100%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-@media (max-width:700px) and (orientation:portrait){#skyClock{top:max(48px,6svh)}}
+#skyClock{position:fixed;top:clamp(0px,calc(112px - 16vw),56px);left:50%;width:max-content;transform:translateX(-50%);pointer-events:none;user-select:none;white-space:nowrap;font:700 min(36vw,54svh)/.91 Arial,"Microsoft YaHei",SimHei,sans-serif;letter-spacing:-.06em;padding-inline:.09em;font-variant-numeric:tabular-nums;color:#ffffff45;background:linear-gradient(to bottom,#ffffff9e 0%,#ffffff58 48%,#ffffff12 92%,transparent 100%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.footer-actions :is(button,select){height:40px;flex:none;font-size:14px;line-height:1.2}
+.footer-actions #place{width:clamp(92px,12vw,156px);text-overflow:ellipsis}
 @media (max-width:700px){
- #skyClock{font-size:min(43vw,60svh);transform:translateX(-50%) scaleX(var(--clock-stretch,1))}
  footer{left:3vw;right:3vw;bottom:max(8px,env(safe-area-inset-bottom));row-gap:4px}
  footer .footer-actions{flex-wrap:nowrap;gap:4px}
- .footer-actions :is(button,select){min-height:36px;padding:5px clamp(4px,1.7vw,10px);font-size:clamp(11px,3.3vw,13px);white-space:nowrap}
+ .footer-left{max-width:100%}
+ .footer-actions #place{width:clamp(72px,26vw,112px)}
+ .footer-actions :is(button,select){height:36px;padding:5px clamp(4px,1.7vw,10px);font-size:clamp(11px,3.3vw,13px);white-space:nowrap}
  footer small{font-size:10px}
 }
 dialog{width:min(620px,88vw);border:1px solid #ab9460;border-radius:16px;background:#142b36;color:#fff3d4;padding:18px}dialog::backdrop{background:#04111cb8}dialog canvas{position:static;width:100%;height:auto;cursor:pointer}dialog h2{margin:0 0 12px;font:25px Georgia,serif}dialog menu{padding:0;margin:12px 0 0;display:flex;justify-content:space-between}
@@ -30,17 +32,17 @@ footer{z-index:2;align-items:flex-end}
 <time id="skyClock" aria-label="当地时间"></time>
 <canvas id="tree" aria-label="可旋转、缩放的立体圣诞树"></canvas>
 <header><div class="brand"><div class="brand-heading"><b><i>✧</i> EVERGREEN</b><span class="brand-title">冬夜长青</span></div>
-<p class="scene-help">拖动环绕 · 滚轮或双指拉近</p></div><select id="place" aria-label="场景地区"><option value="auto">自动定位</option><option value="22.32,114.17">香港</option><option value="31.23,121.47">上海</option><option value="45.8,126.53">哈尔滨</option><option value="60.17,24.94">赫尔辛基</option></select></header>
+<p class="scene-help">拖动环绕 · 滚轮或双指拉近</p></div></header>
 
 
 <footer><section class="footer-left"><div class="scene-details"><div id="sceneRegion">正在定位…</div><div id="sceneWeather">查询中…</div><div id="sceneSun">等待日照数据</div><div id="info" hidden></div>
-<details id="locationHelp" hidden><summary>定位帮助</summary>可以用右上角菜单手动选择城市。</details></div>
-<div class="footer-actions"><button id="mapOpen">追着日落</button><select id="light" aria-label="光照模式"><option value="auto">实时光照</option><option value="day">白昼</option><option value="dusk">暮光</option><option value="night">星夜</option></select><button id="openGift">拆礼物</button><button id="reset">复位</button></div></section><small>天气数据 · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></small></footer>
+<details id="locationHelp" hidden><summary>定位帮助</summary>可以用下方的地区菜单手动选择城市。</details></div>
+<div class="footer-actions"><select id="place" aria-label="场景地区"><option value="auto">自动定位</option><option value="device">使用设备位置</option><option value="22.32,114.17">香港</option><option value="31.23,121.47">上海</option><option value="45.8,126.53">哈尔滨</option><option value="60.17,24.94">赫尔辛基</option></select><button id="mapOpen">追着日落</button><select id="light" aria-label="光照模式"><option value="auto">实时光照</option><option value="day">白昼</option><option value="dusk">暮光</option><option value="night">星夜</option></select><button id="openGift">拆礼物</button><button id="reset">复位</button></div></section><small>天气数据 · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></small></footer>
 <dialog id="atlas"><h2>追着日落</h2><canvas id="map" width="720" height="360" aria-label="世界昼夜地图"></canvas><p>点选城市，或前往此刻最接近日落的候选城市。</p><select id="mapCity" aria-label="选择地图城市"><option value="">选择城市</option></select><menu><button id="chase">追光点灯</button><button id="closeMap">关闭</button></menu></dialog>
 <dialog id="postcard" aria-labelledby="postcardTitle">
 <h2 id="postcardTitle">城市明信片</h2><p id="postcardStatus" role="status"></p>
 <img id="postcardPhoto" alt="" hidden><p id="postcardCredit" hidden></p>
 <menu><button id="postcardNext">再拆一个</button><button id="postcardVisit" hidden>去这座城市</button><button id="postcardClose">关闭</button></menu>
 </dialog>
-<script src="scene.js"></script><script src="environment.js"></script><script src="atlas.js"></script><script src="pic/catalog.js"></script><script src="postcard.js"></script></html>
+<script src="scene.js"></script><script src="pic/catalog.js"></script><script src="environment.js"></script><script src="atlas.js"></script><script src="postcard.js"></script></html>
 
