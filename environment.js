@@ -3,7 +3,20 @@ let coords=null,city='',weather='',sunEvents=[],version=0;
 const rad=Math.PI/180;
 let clockFormat;
 let ipLocation;
-function tick(){const now=new Date();el('skyClock').dateTime=now.toISOString();el('skyClock').textContent=clockFormat.format(now)}
+const skyClock=el('skyClock');
+function fitSkyClock(){
+ const width=skyClock.offsetWidth;
+ if(width)skyClock.style.setProperty('--clock-stretch',document.documentElement.clientWidth/width);
+}
+function tick(){
+ const now=new Date(), digits=clockFormat.format(now);
+ skyClock.dateTime=now.toISOString();
+ if(skyClock.textContent!==digits){
+   skyClock.textContent=digits;
+   fitSkyClock();
+ }
+}
+window.addEventListener('resize',fitSkyClock);
 function clockZone(zone){const options={hour:'2-digit',minute:'2-digit',hourCycle:'h23'};
  try{clockFormat=new Intl.DateTimeFormat('zh-CN',{...options,timeZone:zone})}catch{clockFormat=new Intl.DateTimeFormat('zh-CN',options)}tick()}
 function solarAt(coords,now){
@@ -23,8 +36,8 @@ function showSunCountdown(){
  const next=sunEvents.find(event=>event.time>now);
  if(!next){el('sceneSun').textContent='日照时间暂不可用';return}
  const minutes=Math.ceil((next.time-now)/60),hours=Math.floor(minutes/60);
- const duration=(hours?hours+'小时':'')+(minutes%60||!hours?minutes%60+'分钟':'');
- el('sceneSun').textContent='还有 '+duration+' '+next.name;
+ const duration=(hours?hours+'时':'')+(minutes%60||!hours?minutes%60+'分':'');
+ el('sceneSun').textContent=duration+'后'+next.name ;
 }
 function status(){
  el('sceneRegion').textContent=city||(weather?'按设备时间':'正在定位…');

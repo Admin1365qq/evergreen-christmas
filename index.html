@@ -2,9 +2,16 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>冬夜常青 · 3D 圣诞树</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#152b37;color:#fff6dd;font:15px "Microsoft YaHei",sans-serif}canvas{position:fixed;inset:0;width:100%;height:100%}#tree{touch-action:none;cursor:grab}header,main,footer{position:fixed;left:5vw;right:5vw;pointer-events:none}header{top:5vh;display:flex;align-items:center;justify-content:space-between}b{font:600 17px Georgia,serif;letter-spacing:.16em}b i{color:#f2c77b;font-style:normal}select,button{pointer-events:auto;color:#fff3d4;background:#182f35e8;border:1px solid #bca98177;border-radius:22px;padding:9px 14px;cursor:pointer;font:inherit}main{top:27%;right:auto;text-shadow:0 2px 18px #142d36}h1{font:normal clamp(40px,5.2vw,80px) "Songti SC",SimSun,serif;letter-spacing:.09em;margin:0}p{letter-spacing:.08em;font-size:13px}#info{display:inline-block;background:#132b34b0;padding:8px 14px;border-radius:3px}footer{bottom:4vh;display:flex;align-items:center;justify-content:space-between;gap:10px}small,a{color:#fff5da;text-shadow:0 1px 5px #000}footer .footer-actions{display:flex;gap:6px}button:hover,select:hover{background:#34504c}button:focus-visible,select:focus-visible{outline:2px solid gold}@media(max-width:700px){main{top:14%}h1{font-size:38px}footer{flex-wrap:wrap}footer .footer-actions{width:100%}header{top:3vh}b{font-size:14px}}a{pointer-events:auto}
-#skyClock{position:fixed;inset:4vh 0 auto;display:grid;place-items:center;pointer-events:none;user-select:none;white-space:nowrap;font:700 34vw/.96 Arial,"Microsoft YaHei",SimHei,sans-serif;letter-spacing:-.075em;font-variant-numeric:tabular-nums;color:#ffffff45;background:linear-gradient(to bottom,#ffffff9e 0%,#ffffff58 48%,#ffffff12 92%,transparent 100%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-@media (orientation:portrait){#skyClock{top:24vh}}
-dialog{width:min(620px,88vw);border:1px solid #ab9460;border-radius:16px;background:#142b36;color:#fff3d4;padding:18px}dialog::backdrop{background:#04111cb8}dialog canvas{position:static;width:100%;height:auto;cursor:pointer}dialog h2{margin:0 0 12px;font:25px Georgia,serif}dialog menu{padding:0;margin:12px 0 0;display:flex;justify-content:space-between}footer .footer-actions{flex-wrap:wrap}
+#skyClock{position:fixed;top:0;left:50%;width:max-content;transform:translateX(-50%);pointer-events:none;user-select:none;white-space:nowrap;font:700 min(36vw,54svh)/.91 Arial,"Microsoft YaHei",SimHei,sans-serif;letter-spacing:-.075em;font-variant-numeric:tabular-nums;color:#ffffff45;background:linear-gradient(to bottom,#ffffff9e 0%,#ffffff58 48%,#ffffff12 92%,transparent 100%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+@media (max-width:700px) and (orientation:portrait){#skyClock{top:max(48px,6svh)}}
+@media (max-width:700px){
+ #skyClock{font-size:min(43vw,60svh);transform:translateX(-50%) scaleX(var(--clock-stretch,1))}
+ footer{left:3vw;right:3vw;bottom:max(8px,env(safe-area-inset-bottom));row-gap:4px}
+ footer .footer-actions{flex-wrap:nowrap;gap:4px}
+ .footer-actions :is(button,select){min-height:36px;padding:5px clamp(4px,1.7vw,10px);font-size:clamp(11px,3.3vw,13px);white-space:nowrap}
+ footer small{font-size:10px}
+}
+dialog{width:min(620px,88vw);border:1px solid #ab9460;border-radius:16px;background:#142b36;color:#fff3d4;padding:18px}dialog::backdrop{background:#04111cb8}dialog canvas{position:static;width:100%;height:auto;cursor:pointer}dialog h2{margin:0 0 12px;font:25px Georgia,serif}dialog menu{padding:0;margin:12px 0 0;display:flex;justify-content:space-between}
 #postcardPhoto{width:100%;max-height:52vh;object-fit:contain;background:#0b1e29;border-radius:8px}
 #postcard menu{flex-wrap:wrap;gap:8px}#postcardCredit{line-height:1.5}
 .brand{position:relative;align-self:flex-start;pointer-events:auto}
@@ -13,7 +20,8 @@ dialog{width:min(620px,88vw);border:1px solid #ab9460;border-radius:16px;backgro
 .scene-help{margin:8px 0 0 12px;font-size:11px;text-shadow:0 1px 5px #142b36}
 footer{z-index:2;align-items:flex-end}
 .footer-left{min-width:0}
-.scene-details{display:block;margin:0 0 12px;max-width:85vw;color:rgba(255,255,255,.78);font:500 clamp(13px,1.55vw,18px)/1.55 Arial,"Microsoft YaHei",SimHei,sans-serif;text-shadow:0 1px 5px #0b1723,0 2px 12px #0b1723a8}
+.scene-details.in-world{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.scene-details{margin-bottom:10px;color:#fff6dd;font-size:13px;line-height:1.55}
 #locationHelp{pointer-events:auto}
 #locationHelp summary{cursor:pointer}
 #info[hidden]{display:none}

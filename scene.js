@@ -35,9 +35,13 @@ let yaw=.15,pitch=.12,dist=9,focus=2.35,drawGifts=()=>{};
 el('reset').onclick=()=>{yaw=.15;pitch=.12;dist=9;focus=2.35};
 const fingers=new Map();
 let giftBoxes=[], tap=null;
+function cameraScale(width,height){
+ const aspect=width/height;
+ return width<700?Math.min(2,aspect*2.9):Math.min(2.6,aspect*2.12);
+}
 function giftAt(clientX,clientY){
  const {left,top,width,height}=canvas.getBoundingClientRect();
- const aspect=width/height,scale=Math.min(width<700?2:2.6,aspect*3.8);
+ const scale=cameraScale(width,height);
  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
  let hit=null,nearest=Infinity;
  for(const gift of giftBoxes){
@@ -71,8 +75,8 @@ canvas.onwheel=e=>{e.preventDefault();dist=clamp(dist*Math.exp(clamp(e.deltaY,-2
 function setup(){
  const program=gl.createProgram();
  function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
- shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;
- void main(){world=pos;vec3 p=pos;p.x+=sin(wind.x+p.y*1.4)*wind.y*pow(max(0.,p.y)/5.,2.);p.y-=view.w;
+ shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;varying mediump vec2 boardUV;
+ void main(){boardUV=col.xy;world=pos;vec3 p=pos;p.x+=sin(wind.x+p.y*1.4)*wind.y*pow(max(0.,p.y)/5.,2.);p.y-=view.w;
  float x=p.x*cos(cam.x)+p.z*sin(cam.x),z=p.z*cos(cam.x)-p.x*sin(cam.x);
  float y=p.y*cos(cam.y)-z*sin(cam.y);float depth=cam.z-z*cos(cam.y)-p.y*sin(cam.y);
  gl_Position=vec4(x*cam.w/view.x+view.y*depth,y*cam.w,depth*1.004-.12,depth);
@@ -94,8 +98,24 @@ function setup(){
    c=mix(c*(smallBulb ? .18 : .42),emission*(smallBulb ? .48 : 1.),lit);
  }}`);
  shader(gl.FRAGMENT_SHADER,`precision mediump float;varying vec3 c;varying vec3 world;uniform mediump vec3 light;
- uniform mediump float haloScale;uniform bool terrain;
+ uniform mediump float haloScale;uniform bool terrain,board;
+ varying mediump vec2 boardUV;uniform sampler2D boardTexture;
+ uniform vec2 boardLighting;uniform vec3 boardGlowOrigin;
  void main(){
+ if(board){
+   vec2 uv=boardUV;
+   if(!gl_FrontFacing)uv.x=1.-uv.x;
+   vec3 normal=vec3(0.,0.,gl_FrontFacing ? 1. : -1.);
+   float sunFacing=max(0.,dot(normal,normalize(light)));
+   float daylight=boardLighting.x;
+   float ambient=mix(.22,.78,daylight)+.26*daylight*sunFacing;
+   // The lower branches cast a warm, diffuse pool of light onto the nearer edge.
+   vec3 fromTree=world-boardGlowOrigin;
+   float warmth=boardLighting.y*exp(-.53*dot(fromTree,fromTree));
+   vec3 illumination=vec3(ambient)+warmth*vec3(.60,.43,.25);
+   gl_FragColor=vec4(texture2D(boardTexture,uv).rgb*illumination,1.);
+   return;
+ }
  if(haloScale>0.){
    vec2 d=gl_PointCoord*2.-1.;
    float falloff=max(0.,1.-dot(d,d));
@@ -103,7 +123,86 @@ function setup(){
    return;
  }
  float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,1.);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
- const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain'].map(loc);
+ const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin'].map(loc);
+ const boardImage=document.createElement('canvas');
+ boardImage.width=768;
+ boardImage.height=368;
+ const boardCtx=boardImage.getContext('2d');
+ const boardTexture=gl.createTexture();
+ gl.activeTexture(gl.TEXTURE0);
+ gl.bindTexture(gl.TEXTURE_2D,boardTexture);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.uniform1i(u[8],0);
+ const boardLines=['sceneRegion','sceneWeather','sceneSun'].map(el);
+ const woodFace=document.createElement('canvas');
+ woodFace.width=boardImage.width;woodFace.height=boardImage.height;
+ const woodCtx=woodFace.getContext('2d');
+ const lettering=document.createElement('canvas');
+ lettering.width=boardImage.width;lettering.height=boardImage.height;
+ const ink=lettering.getContext('2d');
+ // Keep the texture stable as the weather and countdown change.
+ for(const [row,base] of ['#d8ac79','#d4a673','#cfa16f'].entries()){
+   const y=row*123;
+   const paint=woodCtx.createLinearGradient(0,y,0,y+123);
+   paint.addColorStop(0,'#b58152');paint.addColorStop(.12,base);
+   paint.addColorStop(.62,'#dfb787');paint.addColorStop(1,'#ad784a');
+   woodCtx.fillStyle=paint;woodCtx.fillRect(0,y,768,123);
+   for(let strand=0;strand<47;strand++){
+     const key=strand+row*47;
+     const grainY=y+4+strand*2.47;
+     woodCtx.beginPath();
+     for(let x=0;x<=768;x+=16){
+       const offset=Math.sin(x*.011+key*.65)*2.8+Math.sin(x*.024+key)*1.1;
+       woodCtx.lineTo(x,grainY+offset);
+     }
+     woodCtx.strokeStyle=key%4===0?'#fff1c75a':'#73442929';
+     woodCtx.lineWidth=key%9===0?1.7:.75;woodCtx.stroke();
+   }
+   woodCtx.fillStyle='#593c2b';
+   if(row<2)woodCtx.fillRect(0,y+121,768,2);
+ }
+ for(const [x,y] of [[116,96],[643,280]]){
+   woodCtx.save();woodCtx.translate(x,y);woodCtx.rotate(-.13);
+   for(let loop=0;loop<5;loop++){
+     woodCtx.beginPath();woodCtx.ellipse(0,0,8+loop*8,2+loop*1.4,0,0,TAU);
+     woodCtx.strokeStyle=loop%2?'#98623965':'#71442956';woodCtx.stroke();
+   }
+   woodCtx.restore();
+ }
+ woodCtx.strokeStyle='#6f472e';woodCtx.lineWidth=9;woodCtx.strokeRect(4.5,4.5,759,359);
+ woodCtx.strokeStyle='#efd0a2aa';woodCtx.lineWidth=2;woodCtx.strokeRect(10,10,748,348);
+ for(const x of [30,738])for(const y of [25,343]){
+   woodCtx.fillStyle='#4a3a2e';woodCtx.beginPath();woodCtx.arc(x,y,6,0,TAU);woodCtx.fill();
+   woodCtx.fillStyle='#c7b19a';woodCtx.fillRect(x-3,y-2,6,1.5);
+ }
+ let lastBoardText;
+ function updateBoard(){
+   const lines=boardLines.map(item=>item.textContent);
+   const text=lines.join('\n');
+   if(text===lastBoardText)return;
+   lastBoardText=text;
+   boardCtx.drawImage(woodFace,0,0);
+   ink.clearRect(0,0,768,368);
+   ink.textBaseline='middle';ink.textAlign='center';
+   for(const [i,line] of lines.entries()){
+     ink.font=(i===0?'900 86px':'700 68px')+' "Microsoft YaHei", SimHei, Arial, sans-serif';
+     const y=63+i*123;
+     ink.fillStyle='#49302094';ink.fillText(line,385,y+1,670);
+     ink.fillStyle='#2d211a';ink.fillText(line,383,y,670);
+   }
+   ink.globalCompositeOperation='destination-out';
+   ink.fillStyle='#0009';
+   for(let fleck=0;fleck<580;fleck++){
+     const x=(fleck*173.27)%768,y=(fleck*31.91)%368;
+     ink.fillRect(x,y,1+fleck%4,.8+fleck%3*.6);
+   }
+   ink.globalCompositeOperation='source-over';
+   boardCtx.drawImage(lettering,0,0);
+   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,boardImage);
+ }
  let vertices=[];const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
  for(const [i,name] of ['pos','col','norm','glow'].entries()){let a=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(a);gl.vertexAttribPointer(a,i===3?1:3,gl.FLOAT,false,40,i*12)}
  function tri(a,b,c,color,g=0){let v=b.map((n,i)=>n-a[i]),w=c.map((n,i)=>n-a[i]),normal=[v[1]*w[2]-v[2]*w[1],v[2]*w[0]-v[0]*w[2],v[0]*w[1]-v[1]*w[0]],l=Math.hypot(...normal)||1;normal=normal.map(x=>x/l);for(let p of [a,b,c])vertices.push(...p,...color,...normal,g)}
@@ -243,9 +342,31 @@ function setup(){
  halos.push(0,5.04,0,...gold,.135,0,0,1);
  for(let i=0;i<68;i++){let t=fixed(),a=fixed()*TAU,r=(1-t)*1.69+.09;ball(Math.cos(a)*r,.74+t*3.96,Math.sin(a)*r,.05+fixed()*.064,i%3?red:gold,0)}
  for(let i=0;i<10;i++){let tip=j=>{let a=Math.PI/2+j*Math.PI/5,r=j%2?.144:.32;return [r*Math.cos(a),5.04+r*Math.sin(a),0]};tri([0,5.04,.095],tip(i),tip(i+1),i%2?gold:[1,.85,.43],1);tri([0,5.04,-.095],tip(i+1),tip(i),gold,1)}
+ const boardX=2.52,boardZ=-.70,boardWidth=1.30;
+ const boardBottom=1.60,boardTop=boardBottom+.72,boardHalfDepth=.065;
+ const boardCorners=side=>[
+   [boardX-boardWidth/2,boardBottom,boardZ+side*boardHalfDepth],
+   [boardX+boardWidth/2,boardBottom,boardZ+side*boardHalfDepth],
+   [boardX+boardWidth/2,boardTop,boardZ+side*boardHalfDepth],
+   [boardX-boardWidth/2,boardTop,boardZ+side*boardHalfDepth]
+ ];
+ function box(x,y,z,w,h,d,col){let layer=yy=>[[-1,-1],[-1,1],[1,1],[1,-1]].map(([a,b])=>[x+a*w/2,yy,z+b*d/2]);let top=layer(y+h);join(layer(y),top,col);tri(top[0],top[1],top[2],col);tri(top[0],top[2],top[3],col)}
+ box(boardX,brickHeight,boardZ,.12,boardBottom-brickHeight,.105,[.39,.25,.14]);
+ // The textured faces close the board, leaving only the four wooden edges here.
+ join(boardCorners(-1),boardCorners(1),[.53,.34,.20]);
  const fixedCount=vertices.length;
  let surfaceCount=0;
- function box(x,y,z,w,h,d,col){let layer=yy=>[[-1,-1],[-1,1],[1,1],[1,-1]].map(([a,b])=>[x+a*w/2,yy,z+b*d/2]);let top=layer(y+h);join(layer(y),top,col);tri(top[0],top[1],top[2],col);tri(top[0],top[2],top[3],col)}
+ const boardFaceVertices=12;
+ function addBoardFaces(){
+   // The color attribute holds texture coordinates during the board pass.
+   const uv=[[0,1],[1,1],[1,0],[0,0]];
+   for(const side of [1,-1]){
+     const corners=boardCorners(side);
+     for(const i of [0,1,2,0,2,3]){
+       vertices.push(...corners[i],...uv[i],0,0,0,1,0);
+     }
+   }
+ }
  drawGifts=()=>{vertices.length=fixedCount;const placed=[];giftBoxes=placed;
  const colors=[red,[.06,.35,.29],[.72,.53,.31],[.61,.13,.22]];
  const count=7+Math.floor(rand()*3);
@@ -256,6 +377,7 @@ function setup(){
      const angle=rand()*TAU;
      const radius=onBricks?2.23+rand()*.48:.54+rand()*.55;
      const x=radius*Math.cos(angle),z=radius*Math.sin(angle);
+     if(Math.abs(x-boardX)<boardWidth/2+footprint&&Math.abs(z-boardZ)<footprint+.17)continue;
      if(placed.some(g=>Math.hypot(x-g.x,z-g.z)<footprint+g.footprint+.065))continue;
      const y=terrainHeight(radius);
      placed.push({x,y,z,w,h,footprint});
@@ -268,26 +390,35 @@ function setup(){
  }
 
  surfaceCount=vertices.length/10;
+ addBoardFaces();
  vertices.push(...halos);
  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW)};drawGifts();
  gl.enable(gl.DEPTH_TEST);return (sun,time)=>{gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,Math.min(narrow?2:2.6,aspect*3.8));gl.uniform4f(u[1],aspect,narrow?0:.24,clamp((sun+.12)*1.7,0,1)*(1-env.cloud*.55),focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[5],0);
+ const daylight=clamp((sun+.12)*1.7,0,1)*(1-env.cloud*.55);
+ let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[5],0);
  gl.uniform1i(u[6],1);
  gl.drawArrays(gl.TRIANGLES,0,terrainVertexCount);
  gl.uniform1i(u[6],0);
  gl.drawArrays(gl.TRIANGLES,terrainVertexCount,surfaceCount-terrainVertexCount);
+ updateBoard();
+ gl.uniform2f(u[9],daylight,clamp(lightLevel,0,1)*(1-daylight*.7));
+ gl.uniform3f(u[10],boardX-.46,boardBottom+.915,boardZ-.92);
+ gl.uniform1i(u[7],1);
+ gl.drawArrays(gl.TRIANGLES,surfaceCount,boardFaceVertices);
+ gl.uniform1i(u[7],0);
  if(lightLevel>0){
    gl.uniform1f(u[5],canvas.height*4);
    gl.enable(gl.BLEND);
    gl.blendFunc(gl.ONE,gl.ONE);
    gl.depthMask(false);
-   gl.drawArrays(gl.POINTS,surfaceCount,halos.length/10);
+   gl.drawArrays(gl.POINTS,surfaceCount+boardFaceVertices,halos.length/10);
    gl.depthMask(true);
    gl.disable(gl.BLEND);
  }
  }
 }
-const render=gl?setup():null;if(!gl){el('info').hidden=false;el('info').textContent='浏览器需要启用 WebGL 才能显示立体树'}
+const render=gl?setup():null;if(render)el('sceneRegion').parentElement.classList.add('in-world');
+if(!gl){el('info').hidden=false;el('info').textContent='浏览器需要启用 WebGL 才能显示立体树'}
 let prev=0,currentSun=null,lightLevel=0,ceremony=false;
 let lightingStarted=0;
 function startLighting(){lightLevel=0;ceremony=true;lightingStarted=performance.now()}
