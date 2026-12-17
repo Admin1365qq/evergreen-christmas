@@ -2,6 +2,7 @@
 let coords=null,city='',weather='',riseSet='',version=0;
 const rad=Math.PI/180;
 let clockFormat;
+let ipLocation;
 function tick(){const now=new Date();el('skyClock').dateTime=now.toISOString();el('skyClock').textContent=clockFormat.format(now)}
 function clockZone(zone){const options={hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'};
  try{clockFormat=new Intl.DateTimeFormat('zh-CN',{...options,timeZone:zone})}catch{clockFormat=new Intl.DateTimeFormat('zh-CN',options)}tick()}
@@ -19,8 +20,25 @@ function solarAt(coords,now){
 function sunPosition(){Object.assign(env,solarAt(coords,new Date()))}
 function status(){if(gl)el('info').textContent=[city||'设备时间',weather,riseSet].filter(Boolean).join(' · ')}
 async function json(url){let ac=new AbortController(),timer=setTimeout(()=>ac.abort(),6500);try{let response=await fetch(url,{signal:ac.signal,credentials:'omit'});if(!response.ok)throw Error(response.status);return await response.json()}finally{clearTimeout(timer)}}
+async function locateByIP(){
+ if(ipLocation)return ipLocation;
+ const endpoints=['https://ipapi.co/json/','https://ipwho.is/?fields=success,city,latitude,longitude,timezone.id'];
+ for(const endpoint of endpoints){
+   try{
+     const result=await json(endpoint);
+     const {latitude,longitude,timezone}=result;
+     if(result.error||result.success===false||!Number.isFinite(latitude)||!Number.isFinite(longitude)
+       ||Math.abs(latitude)>90||Math.abs(longitude)>180)continue;
+     ipLocation={coords:[latitude,longitude],city:result.city||'当地',zone:typeof timezone==='string'?timezone:timezone?.id};
+     return ipLocation;
+   }catch(error){
+     console.debug('IP 定位请求失败',new URL(endpoint).hostname,error.message);
+   }
+ }
+ throw Error('IP 定位服务均不可用');
+}
 async function refresh(){const ticket=++version,p=el('place');clockZone();coords=null;city='';weather='';riseSet='';Object.assign(env,{cloud:.15,wind:4,snow:0,rain:0});sunPosition();status();
- try{if(p.value==='auto'){let loc=await json('https://ipapi.co/json/');if(ticket!==version)return;if(!Number.isFinite(loc.latitude)||!Number.isFinite(loc.longitude))throw Error('location');coords=[loc.latitude,loc.longitude];env.zone=loc.timezone;city=loc.city||'当地'}else{coords=p.value.split(',').map(Number);city=p.selectedOptions[0].textContent}
+ try{if(p.value==='auto'){let loc=await locateByIP();if(ticket!==version)return;coords=loc.coords;env.zone=loc.zone;city=loc.city}else{coords=p.value.split(',').map(Number);city=p.selectedOptions[0].textContent}
  clockZone(p.value==='auto'?env.zone:p.selectedOptions[0].dataset.zone||({'22.32,114.17':'Asia/Hong_Kong','31.23,121.47':'Asia/Shanghai','45.8,126.53':'Asia/Shanghai','60.17,24.94':'Europe/Helsinki'})[p.value]);sunPosition();status();
  const params=new URLSearchParams({latitude:coords[0],longitude:coords[1],timezone:'auto',forecast_days:1,daily:'sunrise,sunset',current:'cloud_cover,wind_speed_10m,rain,showers,snowfall'});
  const data=await json('https://api.open-meteo.com/v1/forecast?'+params);if(ticket!==version)return;
