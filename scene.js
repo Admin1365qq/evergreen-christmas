@@ -33,12 +33,40 @@ function backdrop(sun,now){
 }
 let yaw=.15,pitch=.12,dist=9,focus=2.35,drawGifts=()=>{};
 el('reset').onclick=()=>{yaw=.15;pitch=.12;dist=9;focus=2.35};
-el('gifts').onclick=()=>drawGifts();
 const fingers=new Map();
+let giftBoxes=[], tap=null;
+function giftAt(clientX,clientY){
+ const {left,top,width,height}=canvas.getBoundingClientRect();
+ const aspect=width/height,scale=Math.min(width<700?2:2.6,aspect*3.8);
+ const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+ let hit=null,nearest=Infinity;
+ for(const gift of giftBoxes){
+   const {x,y,z,w,h,footprint}=gift;
+   const horizontal=x*cy+z*sy, forward=z*cy-x*sy, vertical=y+h*.65-focus;
+   const depth=dist-forward*cp-vertical*sp;
+   if(depth<=.06||depth>=nearest)continue;
+   const px=left+width*(1+(width<700?0:.24))/2+horizontal*scale*height/(2*depth);
+   const py=top+height/2-(vertical*cp-forward*sp)*scale*height/(2*depth);
+   const unit=scale*height/(2*depth);
+   if(Math.abs(clientX-px)<=Math.max(11,footprint*unit)&&Math.abs(clientY-py)<=Math.max(11,(h*.7+w*.18)*unit)){
+     hit=gift;nearest=depth;
+   }
+ }
+ return hit;
+}
 function span(){let [a,b]=fingers.values();return Math.hypot(a[0]-b[0],a[1]-b[1])}
-canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY])};
-canvas.onpointermove=e=>{let p=fingers.get(e.pointerId);if(!p)return;let old=fingers.size===2?span():0;fingers.set(e.pointerId,[e.clientX,e.clientY]);if(old){dist=clamp(dist*old/Math.max(1,span()),1.55,16)}else{yaw+=(e.clientX-p[0])*.008;pitch=clamp(pitch+(e.clientY-p[1])*.004,-.32,1)}};
-canvas.onpointerup=canvas.onpointercancel=e=>fingers.delete(e.pointerId);
+canvas.onpointerdown=e=>{tap=fingers.size===0?[e.clientX,e.clientY]:null;canvas.setPointerCapture(e.pointerId);fingers.set(e.pointerId,[e.clientX,e.clientY])};
+canvas.onpointermove=e=>{let p=fingers.get(e.pointerId);if(!p)return;if(tap&&Math.hypot(e.clientX-tap[0],e.clientY-tap[1])>5)tap=null;let old=fingers.size===2?span():0;fingers.set(e.pointerId,[e.clientX,e.clientY]);if(old){dist=clamp(dist*old/Math.max(1,span()),1.55,16)}else{yaw+=(e.clientX-p[0])*.008;pitch=clamp(pitch+(e.clientY-p[1])*.004,-.32,1)}};
+canvas.onpointercancel=e=>{tap=null;fingers.delete(e.pointerId)};
+canvas.onpointerup=e=>{
+ fingers.delete(e.pointerId);
+ const tapped=tap&&Math.hypot(e.clientX-tap[0],e.clientY-tap[1])<=5;
+ tap=null;
+ if(tapped){
+   const gift=giftAt(e.clientX,e.clientY);
+   if(gift)canvas.dispatchEvent(new CustomEvent('open-gift',{detail:gift}));
+ }
+};
 canvas.onwheel=e=>{e.preventDefault();dist=clamp(dist*Math.exp(clamp(e.deltaY,-200,200)*.0015),1.55,16) };
 function setup(){
  const program=gl.createProgram();
@@ -82,30 +110,48 @@ function setup(){
  function ring(y,r,n,x=0,z=0){return Array.from({length:n},(_,i)=>[x+r*Math.cos(i*TAU/n),y,z+r*Math.sin(i*TAU/n)])}
  function join(a,b,col){a.forEach((p,i)=>{let j=(i+1)%a.length;tri(p,b[i],b[j],col);tri(p,b[j],a[j],col)})}
  function ball(x,y,z,r,col,g){let rings=Array.from({length:7},(_,i)=>ring(y-r*Math.cos(i*Math.PI/6),r*Math.sin(i*Math.PI/6),9,x,z));for(let i=1;i<7;i++){if(!g)join(rings[i-1],rings[i],col);else rings[i].forEach((p,j)=>{let k=(j+1)%9;tri(rings[i-1][j],p,rings[i][k],col,g);tri(rings[i-1][j],rings[i][k],rings[i-1][k],col,g)})}}
- const terrainBands=[
-   [0,-.18],[.55,-.175],[1.18,-.16],[1.48,-.13],[1.72,-.035],
-   [1.92,.12],[2.08,.145],[2.31,.095],[2.59,.045],[2.86,.01],[3.05,-.06],[3.12,-.16],[3.08,-.26]
- ];
- function snowRipple(radius,angle){
-   return Math.min(radius*.07,.034)*(Math.sin(angle*7+radius*3)+.6*Math.cos(angle*11-radius*6));
+ const brickStart=1.86,brickEnd=3.12,brickHeight=.035;
+ const soilBands=[[0,-.18],[.55,-.175],[1.18,-.16],[1.48,-.13],[1.68,-.09],[brickStart,-.005]];
+ function terrainHeight(radius){
+   if(radius>=brickStart)return brickHeight;
+   const upper=soilBands.findIndex(([r])=>r>=radius);
+   if(upper<=0)return soilBands[0][1];
+   const [r0,y0]=soilBands[upper-1],[r1,y1]=soilBands[upper];
+   return y0+(y1-y0)*(radius-r0)/(r1-r0);
  }
- function terrainHeight(radius,angle){
-   const upper=terrainBands.findIndex(([r])=>r>=radius);
-   if(upper<=0)return terrainBands[0][1];
-   const [r0,y0]=terrainBands[upper-1],[r1,y1]=terrainBands[upper];
-   return y0+(y1-y0)*(radius-r0)/(r1-r0)+snowRipple(radius,angle);
- }
- const terrainRings=terrainBands.map(([r,y])=>ring(y,r,96).map(([x,h,z],i)=>[x,h+snowRipple(r,i*TAU/96),z]));
- for(let band=1;band<terrainRings.length;band++){
-   const inner=terrainRings[band-1],outer=terrainRings[band];
+ function annulus(inner,outer,colorForSegment){
    for(let i=0;i<inner.length;i++){
-     const j=(i+1)%inner.length;
-     const tone=.5+.23*Math.sin(i*2.41+band*4)+.18*Math.cos(i*1.13-band);
-     const soil=mix([.24,.145,.085],[.43,.285,.16],tone);
-     const snow=mix([.61,.73,.81],[.94,.97,.98],tone);
-     const color=band<=5?soil:band===6?mix(soil,snow,.65+tone*.27):band<12?snow:mix(soil,snow,.38);
+     const j=(i+1)%inner.length,color=colorForSegment(i);
      tri(inner[i],inner[j],outer[i],color);
      tri(inner[j],outer[j],outer[i],color);
+   }
+ }
+ const soilRings=soilBands.map(([r,y])=>ring(y,r,128));
+ for(let band=1;band<soilRings.length;band++){
+   annulus(soilRings[band-1],soilRings[band],i=>{
+     const tone=.5+.22*Math.sin(i*2.41+band*4)+.16*Math.cos(i*1.13-band);
+     return mix([.24,.145,.085],[.43,.285,.16],tone);
+   });
+ }
+ const mortar=[.37,.29,.24];
+ annulus(ring(-.005,brickStart,128),ring(-.005,brickEnd,128),()=>mortar);
+ join(ring(-.24,brickEnd,128),ring(-.005,brickEnd,128),[.34,.16,.12]);
+ const courses=5;
+ for(let row=0;row<courses;row++){
+   const inner=brickStart+(brickEnd-brickStart)*row/courses;
+   const outer=brickStart+(brickEnd-brickStart)*(row+1)/courses;
+   const count=48+row*6,step=TAU/count;
+   for(let brick=0;brick<count;brick++){
+     const start=(brick+(row%2)*.5)*step+.004;
+     const end=start+step-.008;
+     const point=(r,a,y)=>[r*Math.cos(a),y,r*Math.sin(a)];
+     const top=[point(inner+.008,start,brickHeight),point(inner+.008,end,brickHeight),
+       point(outer-.008,end,brickHeight),point(outer-.008,start,brickHeight)];
+     const tint=.5+.24*Math.sin(brick*4.73+row)+.20*Math.cos(brick*1.21+row*3);
+     const color=mix([.36,.105,.07],[.68,.28,.19],tint);
+     tri(top[0],top[1],top[2],color);
+     tri(top[0],top[2],top[3],color);
+     join(top.map(([x,,z])=>[x,-.005,z]),top,mix(color,[.20,.08,.05],.28));
    }
  }
  const terrainVertexCount=vertices.length/10;
@@ -124,10 +170,47 @@ function setup(){
    }
    halos.push(...center,...color,r+.002,0,0,2);
  }
- for(let layer=0;layer<20;layer++){let y=.69+layer*.216,len=1.78*(1-layer/21),n=14-Math.floor(layer/3);
+ for(let layer=0;layer<20;layer++){const y=.82+layer*.209;
+ const len=1.78*(1-layer/21)*(layer<2?.87:1);
+ const n=14-Math.floor(layer/3);
  for(let j=0;j<n;j++){let angle=(j/n+layer*.381)*TAU+fixed()*.12,cs=Math.cos(angle),sn=Math.sin(angle),L=len*(.89+.19*fixed());
- const pt=(r,s,h)=>[cs*r-sn*s,y+h,sn*r+cs*s];
- tri(pt(0,-.035,0),pt(L,0,-.06),pt(0,.035,.05),wood,-.38);
+ const droop=.075*L*clamp((15-layer)/12,0,1);
+ const pt=(r,s,h)=>{
+   const bend=Math.max(0,(r/L-.58)/.42);
+   return [cs*r-sn*s,y+h-droop*bend*bend,sn*r+cs*s];
+ };
+ for(let segment=0;segment<6;segment++){
+   const from=segment*L/6,to=(segment+1)*L/6;
+   const a=pt(from,-.035*(1-segment/6),0),b=pt(from,.035*(1-segment/6),.02);
+   const c=pt(to,-.035*(1-(segment+1)/6),0),d=pt(to,.035*(1-(segment+1)/6),.016);
+   tri(a,c,b,wood,-.38);tri(b,c,d,wood,-.38);
+ }
+ // Angled shoots cross between adjacent tiers while staying inside the main tips.
+ if(layer>0){
+   for(let index=0;index<4;index++){
+     const phase=j*2.39996+layer*1.37+index*1.91;
+     const start=L*(.40+.065*index);
+     const direction=(index%2===0?1:-1)*(.57+.54*(.5+.5*Math.sin(phase)));
+     const length=L*(.33+.06*Math.cos(phase));
+     const rise=.13*Math.sin(phase)+.025;
+     const shoot=(f,offset,height)=>pt(
+       start+f*length*Math.cos(direction)-offset*Math.sin(direction),
+       f*length*Math.sin(direction)+offset*Math.cos(direction),
+       f*rise+height
+     );
+     tri(shoot(0,-.012,0),shoot(1,0,0),shoot(0,.012,.013),wood,-.66);
+     for(let needle=0;needle<16;needle++){
+       const f=needle/16;
+       const tint=.5+.28*Math.sin(phase+needle*1.13);
+       const green=mix([.032,.20,.13],[.16,.42,.265],tint);
+       for(const side of [-1,1]){
+         const spread=(.035+.035*L)*(1-f*.65);
+         const height=.017+.026*Math.cos(phase+needle*.72+side);
+         tri(shoot(f,-.009,0),shoot(f+.09,side*spread,height),shoot(f,.009,.01),green,-.72);
+       }
+     }
+   }
+ }
  for(let k=0;k<11;k++){let t=k/11,r=t*L;
  // Three lamps per branch. Nearby shoots receive a stronger warm fill.
  const lampRow=2+(j+layer)%2;
@@ -163,19 +246,19 @@ function setup(){
  const fixedCount=vertices.length;
  let surfaceCount=0;
  function box(x,y,z,w,h,d,col){let layer=yy=>[[-1,-1],[-1,1],[1,1],[1,-1]].map(([a,b])=>[x+a*w/2,yy,z+b*d/2]);let top=layer(y+h);join(layer(y),top,col);tri(top[0],top[1],top[2],col);tri(top[0],top[2],top[3],col)}
- drawGifts=()=>{vertices.length=fixedCount;const placed=[];
+ drawGifts=()=>{vertices.length=fixedCount;const placed=[];giftBoxes=placed;
  const colors=[red,[.06,.35,.29],[.72,.53,.31],[.61,.13,.22]];
  const count=7+Math.floor(rand()*3);
  for(let i=0;i<count;i++){
-   const snow=i%2===0,w=.29+rand()*.27,h=.23+rand()*.33,d=.28+rand()*.23;
+   const onBricks=i%2===0,w=.29+rand()*.27,h=.23+rand()*.33,d=.28+rand()*.23;
    const footprint=Math.hypot(w,d)/2;
    for(let attempt=0;attempt<80;attempt++){
      const angle=rand()*TAU;
-     const radius=snow?2.05+rand()*.55:.53+rand()*.80;
+     const radius=onBricks?2.23+rand()*.48:.54+rand()*.55;
      const x=radius*Math.cos(angle),z=radius*Math.sin(angle);
      if(placed.some(g=>Math.hypot(x-g.x,z-g.z)<footprint+g.footprint+.065))continue;
-     placed.push({x,z,footprint});
-     const y=terrainHeight(radius,angle)-(snow?.075+rand()*.045:.022);
+     const y=terrainHeight(radius);
+     placed.push({x,y,z,w,h,footprint});
      box(x,y,z,w,h,d,colors[Math.floor(rand()*colors.length)]);
      box(x,y-.001,z,.058,h+.009,d+.007,gold);
      box(x,y,z,w+.008,h+.015,.055,gold);
@@ -204,7 +287,7 @@ function setup(){
  }
  }
 }
-const render=gl?setup():null;if(!gl)el('info').textContent='浏览器需要启用 WebGL 才能显示立体树';
+const render=gl?setup():null;if(!gl){el('info').hidden=false;el('info').textContent='浏览器需要启用 WebGL 才能显示立体树'}
 let prev=0,currentSun=null,lightLevel=0,ceremony=false;
 let lightingStarted=0;
 function startLighting(){lightLevel=0;ceremony=true;lightingStarted=performance.now()}
