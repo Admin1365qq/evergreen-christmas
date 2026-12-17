@@ -29,10 +29,43 @@ function backdrop(sun,now){
    ctx.fillStyle='rgb(255,239,191)';ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
  }
  ridges.forEach((ridge,k)=>{ctx.beginPath();ctx.moveTo(0,h);ridge.forEach((v,i)=>ctx.lineTo(i*w/50,h*v));ctx.lineTo(w,h);ctx.fillStyle=color([37-k*5,56-k*5,67-k*4],[130-k*23,160-k*17,166-k*17],[129-k*22,117-k*16,127-k*18]);ctx.fill()});
- if(env.snow||env.rain){ctx.fillStyle='#eef9ff99';stars.forEach(([x,y,r])=>ctx.fillRect(((x+now*.000012)%1)*w,((y+now*(env.snow?.00009:.00042))%1)*h,1+r,env.snow?2:8))}
+ if((env.snow&&!gl)||(env.rain&&snowStarted===null)){ctx.fillStyle='#eef9ff99';stars.forEach(([x,y,r])=>ctx.fillRect(((x+now*.000012)%1)*w,((y+now*(env.snow?.00009:.00042))%1)*h,1+r,env.snow?2:8))}
 }
 let yaw=.15,pitch=.12,dist=9,focus=2.35,drawGifts=()=>{};
-el('reset').onclick=()=>{yaw=.15;pitch=.12;dist=9;focus=2.35};
+let snowStarted=null;
+const snowPeakTime=15000;
+const snowRefillTime=14500;
+const snowReleaseSlots=8;
+const snowStages=[[0,0],[2500,.064],[5000,.125],[7500,.25],[10000,.50],[snowPeakTime,1]];
+const spiralRise=3.93,spiralTurns=6.8;
+const maxBranchSnow=spiralRise/spiralTurns/3;
+const snowBlanketDepth=maxBranchSnow*.38;
+function snowCoverage(elapsed){
+ if(elapsed<=0)return 0;
+ if(elapsed>=snowPeakTime)return 1;
+ const next=snowStages.findIndex(([time])=>time>elapsed);
+ const [start,from]=snowStages[next-1],[end,to]=snowStages[next];
+ const t=(elapsed-start)/(end-start),span=end-start;
+ const left=snowStages[next-2],right=snowStages[next+1];
+ const slope=(timeA,timeB,valueA,valueB)=>(valueB-valueA)/(timeB-timeA);
+ const slopeBetween=slope(start,end,from,to);
+ const tangent=(a,b)=>2*a*b/(a+b);
+ const m0=left?tangent(slope(left[0],start,left[1],from),slopeBetween):0;
+ const m1=right?tangent(slopeBetween,slope(end,right[0],to,right[1])):0;
+ const smooth=t*t*(3-2*t);
+ return from+(to-from)*smooth+span*t*(1-t)*(m0*(1-t)-m1*t);
+}
+el('snowButton').onclick=()=>{
+ if(snowStarted===null)snowStarted=performance.now();
+ el('snowButton').setAttribute('aria-pressed','true');
+};
+el('reset').onclick=()=>{
+ yaw=.15;pitch=.12;dist=9;focus=2.35;
+ snowStarted=null;
+ el('snowButton').setAttribute('aria-pressed','false');
+ el('light').value='auto';
+ ceremony=false;
+};
 const fingers=new Map();
 let giftBoxes=[], tap=null;
 function cameraScale(width,height){
@@ -76,10 +109,56 @@ function setup(){
  const program=gl.createProgram();
  function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
  shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;varying mediump vec2 boardUV;
- void main(){boardUV=col.xy;world=pos;vec3 p=pos;p.x+=sin(wind.x+p.y*1.4)*wind.y*pow(max(0.,p.y)/5.,2.);p.y-=view.w;
+ uniform mediump vec3 snowState;uniform vec4 snowRelease;uniform vec4 snowScars[8];
+ varying mediump float snowAlpha;
+ void main(){
+ boardUV=col.xy;world=pos;vec3 p=pos;
+ float shed=0.;
+ if(snowState.x!=2. && snowState.y>0.){
+   float radius=length(pos.xz);
+   float tip=smoothstep(.69,1.07,radius/max(.22,1.87-.36*pos.y));
+   float crown=step(.68,pos.y)*(1.-step(4.86,pos.y))*(1.-step(1.97,radius));
+   if(snowState.x==1.||snowState.x==3.)crown=max(0.,col.z);
+   float distanceToTip=length(pos-snowRelease.xyz);
+   float flex=exp(-12.*distanceToTip*distanceToTip)*exp(-3.8*snowRelease.w)*sin(22.*snowRelease.w);
+   p.y-=crown*tip*(.078*snowState.y-.05*flex);
+   if(snowState.x==1.||snowState.x==3.){
+     for(int i=0;i<8;i++){
+       vec4 scar=snowScars[i];
+       float spot=length(pos-scar.xyz);
+       float refill=smoothstep(2.8,14.5,scar.w);
+       shed=max(shed,exp(-17.*spot*spot)*(1.-refill));
+     }
+     shed*=max(0.,col.z);
+     float coverage=snowState.y*smoothstep(col.y,min(1.,col.y+.26),snowState.y);
+     if(col.z<0.)coverage=smoothstep(.31,1.,snowState.y);
+     if(col.z==0.)coverage=snowState.y;
+     p.y-=norm.x*(1.-coverage*(1.-.47*shed));
+   }
+ }p.x+=sin(wind.x+p.y*1.4)*wind.y*pow(max(0.,p.y)/5.,2.);p.y-=view.w;
  float x=p.x*cos(cam.x)+p.z*sin(cam.x),z=p.z*cos(cam.x)-p.x*sin(cam.x);
  float y=p.y*cos(cam.y)-z*sin(cam.y);float depth=cam.z-z*cos(cam.y)-p.y*sin(cam.y);
  gl_Position=vec4(x*cam.w/view.x+view.y*depth,y*cam.w,depth*1.004-.12,depth);
+ if(snowState.x==2.){
+   gl_PointSize=clamp(snowState.z*cam.w*norm.x/max(.061,depth),1.,13.);
+   snowAlpha=col.x;
+   c=vec3(.67,.76,.87)*( .59+.41*view.z);
+   return;
+ }
+ if(snowState.x==3.){
+   snowAlpha=smoothstep(col.y*.20,.125+col.y*.16,snowState.y);
+   float grain=sin(pos.x*91.+pos.z*53.)*sin(pos.y*127.+pos.z*67.)*.022;
+   c=vec3(.78,.84,.91)*(.40+view.z*.43+norm.y*.21+grain);
+   return;
+ }
+ if(snowState.x==1.){
+   float opacity=smoothstep(col.y,min(1.,col.y+.30),snowState.y);
+   if(col.z<0.)opacity=smoothstep(0.,.65,snowState.y);
+   if(col.z==0.)opacity=smoothstep(0.,.12,snowState.y);
+   snowAlpha=col.x*opacity*(1.-.23*shed);
+   c=vec3(.75,.82,.88)*(.55+view.z*.42);
+   return;
+ }
  float inner=smoothstep(1.,1.32,lights);
  bool smallBulb=glow>1.;
  float lit=smallBulb ? inner : smoothstep(glow-.075,glow,lights);
@@ -92,7 +171,15 @@ function setup(){
    return;
  }
  float diffuse=max(0.,dot(norm,normalize(light)));c=col*(.40+view.z*.32+diffuse*(.43+view.z*.33));
- if(glow<0.)c+=col*vec3(1.06,.90,.70)*(-glow)*inner;
+ if(glow<0.){
+   if(col.g>col.r&&col.g>col.b){
+     vec3 lit=c*(1.-.13*inner)+col*vec3(.47,.39,.34)*(-glow)*inner;
+     float neutral=dot(lit,vec3(.24,.61,.15));
+     c=mix(lit,vec3(neutral),.17*inner);
+   }else{
+     c+=col*vec3(1.06,.90,.70)*(-glow)*inner;
+   }
+ }
  if(glow>0.){
    vec3 emission=col*1.35+vec3(.22,.16,.10);
    c=mix(c*(smallBulb ? .18 : .42),emission*(smallBulb ? .48 : 1.),lit);
@@ -101,7 +188,18 @@ function setup(){
  uniform mediump float haloScale;uniform bool terrain,board;
  varying mediump vec2 boardUV;uniform sampler2D boardTexture;
  uniform vec2 boardLighting;uniform vec3 boardGlowOrigin;
+ uniform mediump vec3 snowState;varying mediump float snowAlpha;
  void main(){
+ if(snowState.x>0.){
+   float alpha=snowAlpha;
+   if(snowState.x==2.){
+     vec2 point=gl_PointCoord*2.-1.;
+     alpha*=1.-smoothstep(.55,1.,dot(point,point));
+   }
+   if(alpha<.01)discard;
+   gl_FragColor=vec4(c,alpha);
+   return;
+ }
  if(board){
    vec2 uv=boardUV;
    if(!gl_FrontFacing)uv.x=1.-uv.x;
@@ -123,7 +221,7 @@ function setup(){
    return;
  }
  float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,1.);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
- const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin'].map(loc);
+ const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]'].map(loc);
  const boardImage=document.createElement('canvas');
  boardImage.width=768;
  boardImage.height=368;
@@ -181,6 +279,7 @@ function setup(){
  let lastBoardText;
  function updateBoard(){
    const lines=boardLines.map(item=>item.textContent);
+   if(snowStarted!==null)lines[1]='降雪';
    const text=lines.join('\n');
    if(text===lastBoardText)return;
    lastBoardText=text;
@@ -269,6 +368,164 @@ function setup(){
    }
    halos.push(...center,...color,r+.002,0,0,2);
  }
+ const branchSnow=[],snowTips=[],crownBranches=[];
+ const particleCount=360,crumbCount=30;
+ const particles=Array.from({length:particleCount},()=>[
+   (rand()-.5)*12,rand()*8,(rand()-.5)*11,.58+rand()*1.06,.011+rand()*.032
+ ]);
+ const particleData=new Float32Array((particleCount+crumbCount)*10);
+ let solidSnowStart=0,snowStartVertex=0,particleStartVertex=0;
+ let release=null,nextRelease=0,lastSnowStart=null;
+ const snowScars=[];
+ const scarUniforms=new Float32Array(snowReleaseSlots*4);
+ function snowVertex(point,height,opacity,threshold,type){
+   return [point[0],point[1]+height,point[2],opacity,threshold,type,height,1,0,0];
+ }
+ function snowGrid(target,rows){
+   for(let i=1;i<rows.length;i++){
+     const a=rows[i-1],b=rows[i];
+     for(let j=1;j<a.length;j++){
+       target.push(...a[j-1],...a[j],...b[j-1],...a[j],...b[j],...b[j-1]);
+     }
+   }
+ }
+ function solidSnowCap(target,project,height,threshold,branch=0){
+   // A square contact rim rolls into a rounded upper surface.
+   const levels=[[0,0,1,.16],[0,1,1,.18],[.12,1,.93,.36],[.32,1,.80,.55],
+     [.72,.99,.72,.73],[.91,.93,.62,.89],[1,.80,.58,1],[1,0,.58,1]];
+   const perimeter=32;
+   const rows=levels.map(([level,scale,squareMix,shade])=>Array.from({length:perimeter+1},(_,i)=>{
+     const a=i*TAU/perimeter,cos=Math.cos(a),sin=Math.sin(a);
+     const square=Math.max(Math.abs(cos),Math.abs(sin));
+     const boxiness=branch?0:squareMix;
+     const u=scale*(boxiness*cos/square+(1-boxiness)*Math.sign(cos)*Math.abs(cos)**.58);
+     const v=scale*(boxiness*sin/square+(1-boxiness)*Math.sign(sin)*Math.abs(sin)**.58);
+     const point=project(u,v);
+     const exposure=branch?.72+.28*smoothOutward(u):1;
+     const lift=height*level*exposure*(.97+.03*Math.sin(4.6*u+2*v));
+     return [point[0],point[1]+lift,point[2],1,threshold,branch,lift,
+       shade*(.94+.06*Math.cos(a-.75)),0,0];
+   }));
+   snowGrid(target,rows);
+ }
+ function smoothOutward(value){
+   const t=clamp((value+1)/2,0,1);
+   return t*t*(3-2*t);
+ }
+ function bridgeChance(layer){
+   return .20+.30*clamp(layer/17,0,1);
+ }
+ function bridgeInnerSnow(anchors){
+   for(const [index,anchor] of anchors.entries()){
+     const {point,layer,length}=anchor;
+     if(layer>=18)continue;
+     // Stable per branch so short connections do not jump between snowfalls.
+     const seed=Math.sin((index+1)*91.71+layer*13.23)*43758.5453;
+     if(seed-Math.floor(seed)>=bridgeChance(layer))continue;
+     let closest=null,closestDistance=Infinity;
+     for(const other of anchors){
+       if(other.layer!==layer+1)continue;
+       const distance=Math.hypot(...point.map((value,i)=>other.point[i]-value));
+       if(distance<closestDistance){closest=other;closestDistance=distance;}
+     }
+     if(!closest||closestDistance>Math.min(.42,.26+length*.10))continue;
+     const [dx,dy,dz]=closest.point.map((value,i)=>value-point[i]);
+     const horizontal=Math.hypot(dx,dz);
+     if(horizontal<.02)continue;
+     const width=.034+.018*Math.min(length,1.4);
+     solidSnowCap(branchSnow,(u,v)=>{
+       const t=(u+1)*.5;
+       const spread=width*v*(1-.35*Math.sin(Math.PI*t));
+       return [point[0]+dx*t-dz/horizontal*spread,
+         point[1]+dy*t-.028*Math.sin(Math.PI*t),
+         point[2]+dz*t+dx/horizontal*spread];
+     },snowBlanketDepth*.69,.25,1);
+   }
+ }
+ function bakeExposedSnow(){
+   const anchors=[];
+   for(const [index,branch] of crownBranches.entries()){
+     const {layer,L,pt}=branch;
+     if(layer>=19)continue;
+     // Each cap stays inside its own branch's strip of needles.
+     const inner=.67+.075*((index*11)%9)/8;
+     const outer=1.085+.045*((index*7)%11)/10;
+     const width=.010+.083*L;
+     const threshold=.035+.14*((index*13)%17)/16;
+     const depth=snowBlanketDepth*(.98+.27*((index*5)%11)/10);
+     solidSnowCap(branchSnow,(u,v)=>{
+       const t=inner+(u+1)*.5*(outer-inner);
+       // Follow the alternating side shoots, narrowing toward the branch tip.
+       const side=v<0?-1:1;
+       const shootPosition=(t-.045*side)*11;
+       const shootLobe=.5+.5*Math.cos(shootPosition*TAU);
+       const taper=1.12-.47*t;
+       const across=width*v*taper*(.66+.34*shootLobe);
+       return pt(t*L,across,.051+.038*smoothOutward(u));
+     },depth,threshold,1);
+     anchors.push({point:pt((inner*.65+outer*.35)*L,0,.065),layer,length:L});
+     snowTips.push({point:pt((outer-.045)*L,0,.09+depth*.86),layer,
+       capture:.88+.12*((index*19+layer*7)%17)/16,lastShed:-Infinity});
+   }
+   bridgeInnerSnow(anchors);
+ }
+ function snowSlab(x,y,z,width,depth){
+   const profile=[[-.52,0,0],[-.44,1,.97],[.44,1,.97],[.52,0,0]];
+   snowGrid(vertices,profile.map(([u,h,a])=>profile.map(([v,k,b])=>
+     snowVertex([x+u*width,y,z+v*depth],snowBlanketDepth*Math.min(h,k),Math.min(a,b),.025,0))));
+ }
+ function snowGround(){
+   const profile=[[0,0,0],[.08,.22,.51],[.23,.98,.96],[.70,1,.98],[.93,.50,.71],[1,0,0]];
+   snowGrid(vertices,profile.map(([fraction,height,opacity])=>Array.from({length:129},(_,i)=>{
+     const angle=i*TAU/128;
+     const radius=brickStart+(brickEnd-brickStart)*fraction;
+     const ripple=.96+.035*Math.sin(angle*7)+.025*Math.cos(angle*11);
+     return snowVertex([radius*Math.cos(angle),brickHeight+.003,radius*Math.sin(angle)],
+       snowBlanketDepth*height*ripple,opacity,0,-1);
+   })));
+ }
+ function drawSnow(amount,falling,time){
+   if(!falling&&amount===0)return;
+   if(amount>0){
+     if(amount<.18){
+       gl.enable(gl.BLEND);
+       gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+     }
+     gl.uniform3f(u[11],3,amount,0);
+     gl.drawArrays(gl.TRIANGLES,solidSnowStart,snowStartVertex-solidSnowStart);
+   }
+   gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);
+   gl.depthMask(false);
+   if(amount>0){
+     gl.uniform3f(u[11],1,amount,0);
+     gl.drawArrays(gl.TRIANGLES,snowStartVertex,particleStartVertex-snowStartVertex);
+   }
+   if(falling){
+     let count=0;
+     const push=(x,y,z,size,alpha)=>{
+       const i=count++*10;
+       particleData[i]=x;particleData[i+1]=y;particleData[i+2]=z;
+       particleData[i+3]=alpha;particleData[i+6]=size;
+     };
+     const seconds=time*.001;
+     for(const [x,phase,z,speed,size] of particles){
+       const y=((phase-seconds*speed)%8+8)%8;
+       push(x+Math.sin(seconds*.5+phase)*.24,y,z,size,.58+size*6);
+     }
+     if(release){
+       const age=(time-release.time)*.001;
+       for(const [vx,vy,vz,size] of release.chips){
+         const y=release.point[1]+vy*age-1.85*age*age;
+         if(y>.045)push(release.point[0]+vx*age,y,release.point[2]+vz*age,size,Math.max(0,.9-age*.35));
+       }
+     }
+     gl.bufferSubData(gl.ARRAY_BUFFER,particleStartVertex*40,particleData.subarray(0,count*10));
+     gl.uniform3f(u[11],2,amount,canvas.height*.80);
+     gl.drawArrays(gl.POINTS,particleStartVertex,count);
+   }
+   gl.uniform3f(u[11],0,0,0);
+   gl.depthMask(true);gl.disable(gl.BLEND);
+ }
  for(let layer=0;layer<20;layer++){const y=.82+layer*.209;
  const len=1.78*(1-layer/21)*(layer<2?.87:1);
  const n=14-Math.floor(layer/3);
@@ -278,6 +535,7 @@ function setup(){
    const bend=Math.max(0,(r/L-.58)/.42);
    return [cs*r-sn*s,y+h-droop*bend*bend,sn*r+cs*s];
  };
+ crownBranches.push({layer,L,pt});
  for(let segment=0;segment<6;segment++){
    const from=segment*L/6,to=(segment+1)*L/6;
    const a=pt(from,-.035*(1-segment/6),0),b=pt(from,.035*(1-segment/6),.02);
@@ -330,11 +588,12 @@ function setup(){
  for(let m=0;m<15;m++){let f=m/15,rr=r+f*.22*L,s=side*spread*f,hh=h+.11*f,green=mix([.025,.19,.125],[.19,.48,.30],fixed()*.7+t*.25);
  for(let sign of [-1,1])tri(pt(rr,s-.012,hh),pt(rr+.06+L*.066,s+sign*(1-f*.6)*.085,hh+.044+fixed()*.04),pt(rr,s+.012,hh+.014),green,-fill)}
  }} }}
+ bakeExposedSnow();
  const red=[.84,.095,.085],gold=[1,.69,.23];
  const bulbColors=[gold,[.98,.15,.12],[.12,.82,.58],[.24,.55,1]];
  for(let i=0;i<290;i++){
-   const t=i/290,angle=t*TAU*6.8,r=1.71*(1-t)+.10;
-   const center=[Math.cos(angle)*r,.78+t*3.93+.055*Math.sin(3*angle),Math.sin(angle)*r];
+   const t=i/290,angle=t*TAU*spiralTurns,r=1.71*(1-t)+.10;
+   const center=[Math.cos(angle)*r,.78+t*spiralRise+.055*Math.sin(3*angle),Math.sin(angle)*r];
    const size=i%5===0?.046:.021,color=bulbColors[i%4],threshold=.08+.84*t;
    ball(...center,size,color,threshold);
    halos.push(...center,...color,size+.004,0,0,threshold);
@@ -380,7 +639,7 @@ function setup(){
      if(Math.abs(x-boardX)<boardWidth/2+footprint&&Math.abs(z-boardZ)<footprint+.17)continue;
      if(placed.some(g=>Math.hypot(x-g.x,z-g.z)<footprint+g.footprint+.065))continue;
      const y=terrainHeight(radius);
-     placed.push({x,y,z,w,h,footprint});
+     placed.push({x,y,z,w,h,d,footprint});
      box(x,y,z,w,h,d,colors[Math.floor(rand()*colors.length)]);
      box(x,y-.001,z,.058,h+.009,d+.007,gold);
      box(x,y,z,w+.008,h+.015,.055,gold);
@@ -392,8 +651,56 @@ function setup(){
  surfaceCount=vertices.length/10;
  addBoardFaces();
  vertices.push(...halos);
- gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(vertices),gl.STATIC_DRAW)};drawGifts();
+ solidSnowStart=vertices.length/10;
+ for(const value of branchSnow)vertices.push(value);
+ for(const gift of giftBoxes){
+   solidSnowCap(vertices,(u,v)=>[gift.x+u*gift.w/2,gift.y+gift.h,gift.z+v*gift.d/2],
+     snowBlanketDepth,.025);
+ }
+ snowStartVertex=vertices.length/10;
+ snowSlab(boardX,boardTop+.006,boardZ,boardWidth,.16);
+ snowGround();
+ particleStartVertex=vertices.length/10;
+ const mesh=new Float32Array(vertices.length+particleData.length);
+ mesh.set(vertices);
+ gl.bufferData(gl.ARRAY_BUFFER,mesh,gl.DYNAMIC_DRAW)};drawGifts();
  gl.enable(gl.DEPTH_TEST);return (sun,time)=>{gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ if(lastSnowStart!==snowStarted){
+   lastSnowStart=snowStarted;
+   release=null;
+   snowScars.length=0;
+   nextRelease=(snowStarted??0)+snowPeakTime+350;
+   for(const tip of snowTips)tip.lastShed=-Infinity;
+ }
+ const snowAge=snowStarted===null?0:Math.max(0,time-snowStarted);
+ const snowAmount=snowCoverage(snowAge);
+ if(snowAmount===1&&time>=nextRelease){
+   // Only saturated tips can shed. A tip that has just shed needs fresh snow first.
+   const mature=snowTips.filter(tip=>{
+     const replenishment=clamp((time-tip.lastShed)/snowRefillTime,0,1);
+     return snowAmount*tip.capture*(.58+.42*replenishment)>=.91;
+   });
+   if(mature.length){
+     const weights=mature.map(tip=>(20-tip.layer)**1.65);
+     let roll=rand()*weights.reduce((sum,weight)=>sum+weight,0);
+     const tip=mature.find((_,i)=>(roll-=weights[i])<0)??mature[0];
+     tip.lastShed=time;
+     snowScars.push({point:tip.point,time});
+     release={point:tip.point,time,chips:Array.from({length:9},()=>[
+       (rand()-.5)*.66,rand()*.25,(rand()-.5)*.66,.010+rand()*.023
+     ])};
+   }
+   nextRelease=time+1900+rand()*1150;
+ }
+ while(snowScars.length&&time-snowScars[0].time>=snowRefillTime)snowScars.shift();
+ for(let i=0;i<snowReleaseSlots;i++){
+   const scar=snowScars[i];
+   scarUniforms.set(scar?[...scar.point,(time-scar.time)*.001]:[0,0,0,30],i*4);
+ }
+ gl.uniform4fv(u[13],scarUniforms);
+ const [rx,ry,rz]=release?.point??[0,0,0];
+ gl.uniform4f(u[12],rx,ry,rz,release?(time-release.time)*.001:30);
+ gl.uniform3f(u[11],0,snowAmount,0);
  const daylight=clamp((sun+.12)*1.7,0,1)*(1-env.cloud*.55);
  let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[5],0);
  gl.uniform1i(u[6],1);
@@ -415,6 +722,8 @@ function setup(){
    gl.depthMask(true);
    gl.disable(gl.BLEND);
  }
+ gl.uniform1f(u[5],0);
+ drawSnow(snowAmount,snowStarted!==null||env.snow>0,time);
  }
 }
 const render=gl?setup():null;if(render)el('sceneRegion').parentElement.classList.add('in-world');

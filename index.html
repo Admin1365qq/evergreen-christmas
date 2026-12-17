@@ -9,7 +9,8 @@
  footer{left:3vw;right:3vw;bottom:max(8px,env(safe-area-inset-bottom));row-gap:4px}
  footer .footer-actions{flex-wrap:nowrap;gap:4px}
  .footer-left{max-width:100%}
- .footer-actions #place{width:clamp(72px,26vw,112px)}
+ .footer-actions #place{width:clamp(64px,22vw,100px)}
+ .footer-actions{max-width:94vw;overflow-x:auto;scrollbar-width:thin;pointer-events:auto}
  .footer-actions :is(button,select){height:36px;padding:5px clamp(4px,1.7vw,10px);font-size:clamp(11px,3.3vw,13px);white-space:nowrap}
  footer small{font-size:10px}
 }
@@ -37,7 +38,7 @@ footer{z-index:2;align-items:flex-end}
 
 <footer><section class="footer-left"><div class="scene-details"><div id="sceneRegion">正在定位…</div><div id="sceneWeather">查询中…</div><div id="sceneSun">等待日照数据</div><div id="info" hidden></div>
 <details id="locationHelp" hidden><summary>定位帮助</summary>可以用下方的地区菜单手动选择城市。</details></div>
-<div class="footer-actions"><select id="place" aria-label="场景地区"><option value="auto">自动定位</option><option value="device">使用设备位置</option><option value="22.32,114.17">香港</option><option value="31.23,121.47">上海</option><option value="45.8,126.53">哈尔滨</option><option value="60.17,24.94">赫尔辛基</option></select><button id="mapOpen">追着日落</button><select id="light" aria-label="光照模式"><option value="auto">实时光照</option><option value="day">白昼</option><option value="dusk">暮光</option><option value="night">星夜</option></select><button id="openGift">拆礼物</button><button id="reset">复位</button></div></section><small>天气数据 · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></small></footer>
+<div class="footer-actions"><select id="place" aria-label="场景地区"><option value="auto">自动定位</option><option value="device">使用设备位置</option><option value="22.32,114.17">香港</option><option value="31.23,121.47">上海</option><option value="45.8,126.53">哈尔滨</option><option value="60.17,24.94">赫尔辛基</option></select><button id="mapOpen">追着日落</button><select id="light" aria-label="光照模式"><option value="auto">实时光照</option><option value="day">白昼</option><option value="dusk">暮光</option><option value="night">星夜</option></select><button id="openGift">拆礼物</button><button id="snowButton" aria-pressed="false">下个雪吧</button><button id="reset">复位</button></div></section><small>天气数据 · <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a></small></footer>
 <dialog id="atlas"><h2>追着日落</h2><canvas id="map" width="720" height="360" aria-label="世界昼夜地图"></canvas><p>点选城市，或前往此刻最接近日落的候选城市。</p><select id="mapCity" aria-label="选择地图城市"><option value="">选择城市</option></select><menu><button id="chase">追光点灯</button><button id="closeMap">关闭</button></menu></dialog>
 <dialog id="postcard" aria-labelledby="postcardTitle">
 <h2 id="postcardTitle">城市明信片</h2><p id="postcardStatus" role="status"></p>
