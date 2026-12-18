@@ -66,7 +66,7 @@ el('reset').onclick=()=>{
  snowStarted=null;
  el('snowButton').setAttribute('aria-pressed','false');
  el('light').value='auto';
- ceremony=false;
+ cancelLightingOverride();
 };
 const fingers=new Map();
 let giftBoxes=[], tap=null;
@@ -110,7 +110,7 @@ canvas.onwheel=e=>{e.preventDefault();dist=clamp(dist*Math.exp(clamp(e.deltaY,-2
 function setup(){
  const program=gl.createProgram();
  function shader(type,src){let s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(program,s)}
- shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;varying mediump vec2 boardUV;
+ shader(gl.VERTEX_SHADER,`attribute vec3 pos,col,norm;attribute float glow;uniform vec4 cam;uniform vec4 view;uniform mediump vec3 light;uniform vec2 wind;uniform float lights,innerLights;uniform mediump float haloScale;varying mediump vec3 c;varying mediump vec3 world;varying mediump vec2 boardUV;
  uniform mediump vec3 snowState;uniform vec4 snowRelease;uniform vec4 snowScars[8];
  varying mediump float snowAlpha,foliageOpacity;
  uniform vec2 branchTipFade;
@@ -169,7 +169,7 @@ function setup(){
    c=vec3(.75,.82,.88)*(.55+view.z*.42);
    return;
  }
- float inner=smoothstep(1.,1.32,lights);
+ float inner=smoothstep(0.,1.,innerLights);
  bool smallBulb=glow>1.;
  float lit=smallBulb ? inner : smoothstep(glow-.075,glow,lights);
  if(haloScale>0.){
@@ -235,7 +235,7 @@ function setup(){
    return;
  }
  float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,foliageOpacity);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
- const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]','branchTipFade'].map(loc);
+ const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]','branchTipFade','innerLights'].map(loc);
  const boardImage=document.createElement('canvas');
  boardImage.width=768;
  boardImage.height=368;
@@ -766,7 +766,7 @@ function setup(){
  gl.uniform4f(u[12],rx,ry,rz,release?(time-release.time)*.001:30);
  gl.uniform3f(u[11],0,snowAmount,0);
  const daylight=clamp((sun+.12)*1.7,0,1)*(1-env.cloud*.55);
- let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[5],0);
+ let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[15],innerLightLevel);gl.uniform1f(u[5],0);
  gl.uniform1i(u[6],1);
  gl.drawArrays(gl.TRIANGLES,0,terrainVertexCount);
  gl.uniform1i(u[6],0);
@@ -776,12 +776,12 @@ function setup(){
  gl.drawArrays(gl.TRIANGLES,terrainVertexCount,surfaceCount-terrainVertexCount);
  gl.disable(gl.BLEND);
  updateBoard();
- gl.uniform2f(u[9],daylight,clamp(lightLevel,0,1)*(1-daylight*.7));
+ gl.uniform2f(u[9],daylight,Math.max(lightLevel,innerLightLevel*.55)*(1-daylight*.7));
  gl.uniform3f(u[10],boardX-.46,boardBottom+.915,boardZ-.92);
  gl.uniform1i(u[7],1);
  gl.drawArrays(gl.TRIANGLES,surfaceCount,boardFaceVertices);
  gl.uniform1i(u[7],0);
- if(lightLevel>0){
+ if(lightLevel>0||innerLightLevel>0){
    gl.uniform1f(u[5],canvas.height*4);
    gl.enable(gl.BLEND);
    gl.blendFunc(gl.ONE,gl.ONE);
@@ -796,19 +796,70 @@ function setup(){
 }
 const render=gl?setup():null;if(render)el('sceneRegion').parentElement.classList.add('in-world');
 if(!gl){el('info').hidden=false;el('info').textContent='浏览器需要启用 WebGL 才能显示立体树'}
-let prev=0,currentSun=null,lightLevel=0,ceremony=false;
-let lightingStarted=0;
-function startLighting(){lightLevel=0;ceremony=true;lightingStarted=performance.now()}
-el('light').addEventListener('change',()=>{ceremony=false;lightLevel=0});
-function frame(now){requestAnimationFrame(frame);if(now-prev<32)return;const elapsed=Math.min(now-prev,100);prev=now;const dpi=Math.min(devicePixelRatio,1.6);for(let c of [sky,canvas]){let w=Math.round(innerWidth*dpi),h=Math.round(innerHeight*dpi);if(c.width!==w||c.height!==h){c.width=w;c.height=h}}
- let target=({day:.78,dusk:.018,night:-.6})[el('light').value]??env.sun;currentSun=currentSun===null?target:currentSun+.06*(target-currentSun);if(ceremony){
-   lightLevel=clamp((now-lightingStarted)/6500,0,1.32);
-   // Hold the illuminated tree through the evening, then follow morning light.
-   if(lightLevel>=1.32 && env.hourAngle<0)ceremony=false;
- }else{
-   const goal=el('light').value==='dusk'?1.32:1.32*clamp((.10-target)/.15,0,1);
-   lightLevel+=clamp(goal-lightLevel,-elapsed/4500,elapsed/6500);
+let prev=0,currentSun=null,lightLevel=0,innerLightLevel=0,ceremony=false;
+const sunsetAltitude=-Math.sin(.833*Math.PI/180);
+const twilightLightAltitude=.14;
+const twilightFadeDuration=1400;
+const spiralLightingDuration=6500;
+const innerLightingDuration=2100;
+let nightLighting=false,lightPhase='twilight',lightingStarted=0,fadeFrom=0;
+
+function beginNightLighting(now){
+ fadeFrom=innerLightLevel;
+ lightLevel=0;
+ lightingStarted=now;
+ lightPhase=fadeFrom>.001?'fade':'spiral';
+}
+function startLighting(){
+ ceremony=true;
+ beginNightLighting(performance.now());
+}
+function cancelLightingOverride(){
+ ceremony=false;
+ nightLighting=false;
+}
+el('light').addEventListener('change',cancelLightingOverride);
+
+function updateLighting(now,sun,mode,elapsed){
+ // The sun decides when to switch stages. It never sets the spiral's progress.
+ if(mode==='auto'){
+   if(sun<=sunsetAltitude)nightLighting=true;
+   else if(sun>=sunsetAltitude+.025)nightLighting=false;
  }
+ if(ceremony&&lightPhase==='complete'&&mode==='auto'&&env.hourAngle<0&&sun>sunsetAltitude+.025){
+   ceremony=false;
+ }
+ const shouldLight=ceremony||mode==='night'||(mode==='auto'&&nightLighting);
+ if(!shouldLight){
+   lightPhase='twilight';
+   lightLevel=0;
+   const evening=mode==='dusk'||(mode==='auto'&&env.hourAngle>=0);
+   const targetInner=evening?clamp((twilightLightAltitude-sun)/(twilightLightAltitude-sunsetAltitude),0,1):0;
+   innerLightLevel+=clamp(targetInner-innerLightLevel,-elapsed/twilightFadeDuration,elapsed/twilightFadeDuration);
+   return;
+ }
+ if(lightPhase==='twilight')beginNightLighting(now);
+ if(lightPhase==='fade'){
+   const t=clamp((now-lightingStarted)/twilightFadeDuration,0,1);
+   innerLightLevel=fadeFrom*(1-t*t*(3-2*t));
+   if(t<1)return;
+   innerLightLevel=0;
+   lightingStarted+=twilightFadeDuration;
+   lightPhase='spiral';
+ }
+ if(lightPhase==='spiral'){
+   const clock=Math.max(0,now-lightingStarted);
+   lightLevel=clamp(clock/spiralLightingDuration,0,1);
+   innerLightLevel=clamp((clock-spiralLightingDuration)/innerLightingDuration,0,1);
+   if(lightLevel===1&&innerLightLevel===1)lightPhase='complete';
+ }
+ if(lightPhase==='complete')lightLevel=innerLightLevel=1;
+}
+function frame(now){requestAnimationFrame(frame);if(now-prev<32)return;const elapsed=Math.min(now-prev,100);prev=now;const dpi=Math.min(devicePixelRatio,1.6);for(let c of [sky,canvas]){let w=Math.round(innerWidth*dpi),h=Math.round(innerHeight*dpi);if(c.width!==w||c.height!==h){c.width=w;c.height=h}}
+ const mode=el('light').value;
+ const target=({day:.78,dusk:.018,night:-.6})[mode]??env.sun;
+ currentSun=currentSun===null?target:currentSun+.06*(target-currentSun);
+ updateLighting(now,target,mode,elapsed);
  ctx.setTransform(dpi,0,0,dpi,0,0);backdrop(currentSun,now);if(render)render(currentSun,now)}
 requestAnimationFrame(frame);
 

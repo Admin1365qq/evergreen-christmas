@@ -147,7 +147,7 @@ async function refresh(){const ticket=++version,p=el('place');clockZone();coords
    .sort((a,b)=>a.time-b.time);
  }catch{if(ticket!==version)return;weather=coords?'天气暂不可用':p.value==='device'?'设备定位不可用，请手动选城':'IP 地区待确认，请选城市或设备位置'}status()}
 placeMenu.onchange=event=>{
- ceremony=false;
+ cancelLightingOverride();
  if(event?.isTrusted&&placeMenu.selectedOptions[0]?.dataset.mainland==='true')useLocalPhotoLibrary=true;
  refresh();
 };
