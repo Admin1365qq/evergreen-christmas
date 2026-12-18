@@ -8,27 +8,76 @@ let seed=1225;
 function fixed(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
 const stars=Array.from({length:160},()=>[fixed(),fixed()*.78,fixed()]);
 const ridges=Array.from({length:3},(_,k)=>Array.from({length:51},(_,i)=>.64+.065*k+.043*Math.sin(i*.35+k)+fixed()*.035));
-function backdrop(sun,now){
- const w=innerWidth,h=innerHeight,day=clamp((sun+.12)*2,0,1),dusk=clamp(1-Math.abs(sun)*4,0,1);
- const color=(n,d,e)=>'rgb('+mix(mix(n,d,day),e,dusk).map(Math.round)+')';
- let grad=ctx.createLinearGradient(0,0,0,h);
- grad.addColorStop(0,color([7,17,32],[53,104,132],[55,56,85]));grad.addColorStop(.7,color([41,64,78],[178,208,210],[224,158,126]));grad.addColorStop(1,'#607679');
+// Solar elevation (degrees), sky zenith, sky middle, horizon, far hills,
+ // ambient daylight, star visibility, and the color of ambient scene light.
+const skyStages=[
+ [-18,[7,17,32],[17,34,54],[34,51,67],[35,51,63],.00,1,[.83,.91,1]],
+ [-12,[12,24,48],[26,43,74],[53,68,100],[48,62,83],.045,.88,[.84,.91,1]],
+ [-6,[27,40,77],[53,67,110],[128,102,132],[82,86,111],.16,.24,[.90,.92,1]],
+ [-.833,[48,65,108],[131,116,147],[246,154,109],[145,113,124],.32,0,[1,.89,.76]],
+ [0,[56,77,122],[149,132,150],[247,171,118],[150,126,131],.40,0,[1,.92,.80]],
+ [6,[68,111,150],[159,183,194],[241,201,153],[151,158,159],.73,0,[1,.98,.91]],
+ [15,[65,119,158],[151,193,215],[219,222,208],[138,166,171],.94,0,[1,1,1]],
+ [45,[53,104,132],[144,190,207],[178,208,210],[130,160,166],1,0,[1,1,1]]
+];
+function smoothRange(from,to,value){
+ const t=clamp((value-from)/(to-from),0,1);
+ return t*t*(3-2*t);
+}
+function atmosphereAt(sun){
+ const elevation=Math.asin(clamp(sun,-1,1))*180/Math.PI;
+ const upper=skyStages.findIndex(stage=>stage[0]>elevation);
+ const a=upper===0?skyStages[0]:upper<0?skyStages.at(-1):skyStages[upper-1];
+ const b=upper<=0?a:skyStages[upper];
+ const t=a===b?0:smoothRange(a[0],b[0],elevation);
+ return {
+   elevation,top:mix(a[1],b[1],t),middle:mix(a[2],b[2],t),
+   horizon:mix(a[3],b[3],t),ridge:mix(a[4],b[4],t),
+   daylight:a[5]+(b[5]-a[5])*t,stars:a[6]+(b[6]-a[6])*t,
+   tint:mix(a[7],b[7],t)
+ };
+}
+function backdrop(sun,now,atmosphere=atmosphereAt(sun)){
+ const w=innerWidth,h=innerHeight;
+ const {elevation,top,middle,horizon,ridge:ridgeColor,stars:starVisibility}=atmosphere;
+ const color=rgb=>'rgb('+rgb.map(Math.round).join(',')+')';
+ const grad=ctx.createLinearGradient(0,0,0,h);
+ grad.addColorStop(0,color(top));
+ grad.addColorStop(.43,color(middle));
+ grad.addColorStop(.67,color(horizon));
+ grad.addColorStop(1,color(mix(horizon,ridgeColor,.62)));
  ctx.fillStyle=grad;ctx.fillRect(0,0,w,h);
- if(day<1)for(const [x,y,r] of stars){
+ const starStrength=starVisibility*(1-.55*env.cloud);
+ if(starStrength>0)for(const [x,y,r] of stars){
    const pulse=.66+.34*Math.sin(now*(.00075+.0014*r)+x*97+y*19);
-   ctx.fillStyle='rgba(255,236,205,'+(1-day)*(.4+r*.6)*pulse+')';
+   ctx.fillStyle='rgba(255,236,205,'+starStrength*(.4+r*.6)*pulse+')';
    ctx.fillRect(x*w,y*h,1+r,1+r);
  }
- if(sun>-.04){
+ const solarVisibility=smoothRange(-3,1.3,elevation);
+ if(solarVisibility>0){
    const mode=el('light').value;
    const angle=mode==='day'?-.40:mode==='dusk'?1.5:env.hourAngle;
-   const x=w*(.5+.43*Math.sin(angle/2)),y=h*(.65-.55*Math.max(-.04,sun));
-   const radius=clamp(w*.016,10,22),halo=ctx.createRadialGradient(x,y,0,x,y,radius*5);
-   halo.addColorStop(0,'rgba(255,224,157,.8)');halo.addColorStop(1,'rgba(255,214,147,0)');
-   ctx.fillStyle=halo;ctx.fillRect(x-radius*5,y-radius*5,radius*10,radius*10);
-   ctx.fillStyle='rgb(255,239,191)';ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+   const x=w*(.5+.43*Math.sin(angle/2)),y=h*(.65-.55*sun);
+   const radius=clamp(w*.016,10,22);
+   const warm=1-smoothRange(0,15,elevation);
+   const halo=ctx.createRadialGradient(x,y,0,x,y,radius*(5+2*warm));
+   const sunlight=solarVisibility*(1-.55*env.cloud);
+   const haloColor=mix([255,239,186],[255,160,100],warm).map(Math.round);
+   const [r,g,b]=haloColor;
+   halo.addColorStop(0,'rgba('+[r,g,b,sunlight*.72].join(',')+')');
+   halo.addColorStop(1,'rgba('+[r,g,b,0].join(',')+')');
+   ctx.fillStyle=halo;ctx.fillRect(x-radius*7,y-radius*7,radius*14,radius*14);
+   ctx.globalAlpha=sunlight;
+   ctx.fillStyle=color(mix([255,244,202],[255,190,119],warm));
+   ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+   ctx.globalAlpha=1;
  }
- ridges.forEach((ridge,k)=>{ctx.beginPath();ctx.moveTo(0,h);ridge.forEach((v,i)=>ctx.lineTo(i*w/50,h*v));ctx.lineTo(w,h);ctx.fillStyle=color([37-k*5,56-k*5,67-k*4],[130-k*23,160-k*17,166-k*17],[129-k*22,117-k*16,127-k*18]);ctx.fill()});
+ ridges.forEach((ridge,k)=>{
+   ctx.beginPath();ctx.moveTo(0,h);
+   ridge.forEach((v,i)=>ctx.lineTo(i*w/50,h*v));ctx.lineTo(w,h);
+   ctx.fillStyle=color(ridgeColor.map((channel,i)=>Math.max(0,channel-k*(i===0?12:10))));
+   ctx.fill();
+ });
  if((env.snow&&!gl)||(env.rain&&snowStarted===null)){ctx.fillStyle='#eef9ff99';stars.forEach(([x,y,r])=>ctx.fillRect(((x+now*.000012)%1)*w,((y+now*(env.snow?.00009:.00042))%1)*h,1+r,env.snow?2:8))}
 }
 let yaw=.15,pitch=.12,dist=9,focus=2.35,drawGifts=()=>{};
@@ -114,6 +163,7 @@ function setup(){
  uniform mediump vec3 snowState;uniform vec4 snowRelease;uniform vec4 snowScars[8];
  varying mediump float snowAlpha,foliageOpacity;
  uniform vec2 branchTipFade;
+ uniform mediump vec4 skyLight;
  void main(){
  boardUV=col.xy;world=pos;vec3 p=pos;
  foliageOpacity=1.;
@@ -152,13 +202,13 @@ function setup(){
  if(snowState.x==2.){
    gl_PointSize=clamp(snowState.z*cam.w*norm.x/max(.061,depth),1.,13.);
    snowAlpha=col.x;
-   c=vec3(.67,.76,.87)*( .59+.41*view.z);
+   c=vec3(.67,.76,.87)*( .59+.41*view.z)*skyLight.rgb;
    return;
  }
  if(snowState.x==3.){
    snowAlpha=smoothstep(col.y*.20,.125+col.y*.16,snowState.y);
    float grain=sin(pos.x*91.+pos.z*53.)*sin(pos.y*127.+pos.z*67.)*.022;
-   c=vec3(.78,.84,.91)*(.40+view.z*.43+norm.y*.21+grain);
+   c=vec3(.78,.84,.91)*(.40+view.z*.43+norm.y*.21+grain)*skyLight.rgb;
    return;
  }
  if(snowState.x==1.){
@@ -166,7 +216,7 @@ function setup(){
    if(col.z<0.)opacity=surfaceWhitening;
    if(col.z==0.)opacity=smoothstep(0.,.12,snowState.y);
    snowAlpha=col.x*opacity*(1.-.23*shed);
-   c=vec3(.75,.82,.88)*(.55+view.z*.42);
+   c=vec3(.75,.82,.88)*(.55+view.z*.42)*skyLight.rgb;
    return;
  }
  float inner=smoothstep(0.,1.,innerLights);
@@ -180,9 +230,9 @@ function setup(){
    c=col*lit*(smallBulb ? .48 : 1.);
    return;
  }
- float diffuse=max(0.,dot(norm,normalize(light)));c=col*(.40+view.z*.32+diffuse*(.43+view.z*.33));
+ float diffuse=max(0.,dot(norm,normalize(light)));c=col*(.40+view.z*.32+diffuse*(.10+view.z*.66))*skyLight.rgb;
  if(glow==-2.){
-   vec3 snowWhite=vec3(.78,.84,.91)*(.46+view.z*.40+diffuse*.14);
+   vec3 snowWhite=vec3(.78,.84,.91)*(.46+view.z*.40+diffuse*.14)*skyLight.rgb;
    c=mix(c,snowWhite,surfaceWhitening);
  }
  else if(glow<0.){
@@ -203,6 +253,7 @@ function setup(){
  varying mediump vec2 boardUV;uniform sampler2D boardTexture;
  uniform vec2 boardLighting;uniform vec3 boardGlowOrigin;
  uniform mediump vec3 snowState;varying mediump float snowAlpha,foliageOpacity;
+ uniform mediump vec4 skyLight;
  void main(){
  if(snowState.x>0.){
    float alpha=snowAlpha;
@@ -224,7 +275,7 @@ function setup(){
    // The lower branches cast a warm, diffuse pool of light onto the nearer edge.
    vec3 fromTree=world-boardGlowOrigin;
    float warmth=boardLighting.y*exp(-.53*dot(fromTree,fromTree));
-   vec3 illumination=vec3(ambient)+warmth*vec3(.60,.43,.25);
+   vec3 illumination=ambient*skyLight.rgb+warmth*vec3(.60,.43,.25);
    gl_FragColor=vec4(texture2D(boardTexture,uv).rgb*illumination,1.);
    return;
  }
@@ -234,8 +285,8 @@ function setup(){
    gl_FragColor=vec4(c*falloff*falloff*falloff*.42,0.);
    return;
  }
- float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=.62+.38*smoothstep(.12,1.45,d+t*.8);}gl_FragColor=vec4(c*shade,foliageOpacity);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
- const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]','branchTipFade','innerLights'].map(loc);
+ float shade=1.;if(terrain){vec2 dir=normalize(light.xz);float reach=1.6/max(.22,light.y);float t=clamp(-dot(world.xz,dir)/reach,0.,1.);float d=length(world.xz+dir*t*reach);shade=1.-(.38-.38*smoothstep(.12,1.45,d+t*.8))*(.25+.75*skyLight.a);}gl_FragColor=vec4(c*shade,foliageOpacity);}`);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+ const loc=n=>gl.getUniformLocation(program,n),u=['cam','view','light','wind','lights','haloScale','terrain','board','boardTexture','boardLighting','boardGlowOrigin','snowState','snowRelease','snowScars[0]','branchTipFade','innerLights','skyLight'].map(loc);
  const boardImage=document.createElement('canvas');
  boardImage.width=768;
  boardImage.height=368;
@@ -728,7 +779,7 @@ function setup(){
  const mesh=new Float32Array(vertices.length+particleData.length);
  mesh.set(vertices);
  gl.bufferData(gl.ARRAY_BUFFER,mesh,gl.DYNAMIC_DRAW)};drawGifts();
- gl.enable(gl.DEPTH_TEST);return (sun,time)=>{gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+ gl.enable(gl.DEPTH_TEST);return (sun,time,atmosphere=atmosphereAt(sun))=>{gl.viewport(0,0,canvas.width,canvas.height);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
  if(lastSnowStart!==snowStarted){
    lastSnowStart=snowStarted;
    release=null;
@@ -765,8 +816,10 @@ function setup(){
  const [rx,ry,rz]=release?.point??[0,0,0];
  gl.uniform4f(u[12],rx,ry,rz,release?(time-release.time)*.001:30);
  gl.uniform3f(u[11],0,snowAmount,0);
- const daylight=clamp((sun+.12)*1.7,0,1)*(1-env.cloud*.55);
- let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az),Math.max(.12,sun),Math.cos(env.az));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[15],innerLightLevel);gl.uniform1f(u[5],0);
+ const daylight=atmosphere.daylight*(1-env.cloud*.55);
+ gl.uniform4f(u[16],...atmosphere.tint,daylight);
+ let narrow=innerWidth<700,aspect=innerWidth/innerHeight;gl.uniform4f(u[0],yaw,pitch,dist,cameraScale(innerWidth,innerHeight));gl.uniform4f(u[1],aspect,narrow?0:.24,daylight,focus);gl.uniform3f(u[2],Math.sin(env.az)*Math.sqrt(Math.max(0,1-sun*sun)),
+   Math.max(.02,sun),Math.cos(env.az)*Math.sqrt(Math.max(0,1-sun*sun)));gl.uniform2f(u[3],time*.001,Math.min(.07,env.wind*.002));gl.uniform1f(u[4],lightLevel);gl.uniform1f(u[15],innerLightLevel);gl.uniform1f(u[5],0);
  gl.uniform1i(u[6],1);
  gl.drawArrays(gl.TRIANGLES,0,terrainVertexCount);
  gl.uniform1i(u[6],0);
@@ -860,6 +913,7 @@ function frame(now){requestAnimationFrame(frame);if(now-prev<32)return;const ela
  const target=({day:.78,dusk:.018,night:-.6})[mode]??env.sun;
  currentSun=currentSun===null?target:currentSun+.06*(target-currentSun);
  updateLighting(now,target,mode,elapsed);
- ctx.setTransform(dpi,0,0,dpi,0,0);backdrop(currentSun,now);if(render)render(currentSun,now)}
+ const atmosphere=atmosphereAt(currentSun);
+ ctx.setTransform(dpi,0,0,dpi,0,0);backdrop(currentSun,now,atmosphere);if(render)render(currentSun,now,atmosphere)}
 requestAnimationFrame(frame);
 
